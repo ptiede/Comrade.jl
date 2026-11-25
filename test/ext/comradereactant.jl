@@ -270,7 +270,7 @@ end
     Comrade.update_context!(msd, :c, [2.0])
     msh2 = MoveSet(post_cpu, dmoves; space = sp, rounds = drounds)
     @test only(msh2.ctx.c) == 2.0
-    msd.stats .= [Comrade._MoveStats(d, τ) for (d, τ) in zip(msd.dists, msd.initial_scale)]
+    msd.stats .= [Comrade._MoveStats(d, τ, t) for (d, τ, t) in zip(msd.dists, msd.initial_scale, msd.target_accept)]
     sh2 = msh2(_DeviceMovesState(copy(xstart)), thost, warm, Random.Xoshiro(33))
     sd2 = msd(_DeviceMovesState(Reactant.to_rarray(xstart)), tdev, warm, Random.Xoshiro(33))
     @test Array(sd2.position) ≈ sh2.position rtol = 1.0e-9

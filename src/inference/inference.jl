@@ -4,6 +4,7 @@ using Serialization
 include("optimization.jl")
 include("posteriorsamples.jl")
 include("moves.jl")
+include("move_families.jl")
 include("move_set.jl")
 include("chain_moves.jl")
 include("reactant.jl")

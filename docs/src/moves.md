@@ -283,6 +283,116 @@ move = PhaseWrap((:sky, :φ))
 The step `s = ±1` is reversed by `-s`. For a normal prior the latent coordinate is an affine
 function of `φ` in both spaces, so the log-determinant is zero.
 
+## Move families
+
+A move family is one object for many moves of one kind whose members differ only in data,
+such as the coordinates each one changes. A family is a subtype of
+[`AbstractMoveFamily`](@ref) and implements:
+
+  - [`nmembers`](@ref)`(fam)`: the number of members, numbered `1:nmembers(fam)`;
+  - [`member_name`](@ref)`(fam, k)`: the name of member `k` in errors and statistics;
+  - [`move_name`](@ref)`(fam)`: the name of the family;
+  - [`propose`](@ref)`(fam, k, x, u)`: the proposal `(x′, logdet)` of member `k` from `x` with
+    the scalar step `u`;
+  - optionally [`likelihood_invariant`](@ref)`(fam)`, which applies to every member.
+
+Each member takes a step `u ~ N(0, τₖ²)` with its own step scale `τₖ`, reversed by `−u`.
+`propose` reads the data of member `k` by indexing arrays with `k`, and does not branch on the
+value of `k`, so one loop over steps runs every member. `rgetindex` and `rsetindex!` read and
+write one entry at an index that may be a traced number under Reactant.
+
+For example, a family of random walks on single latent coordinates:
+
+```julia
+struct CoordinateWalks{V <: AbstractVector{Int}} <: Comrade.AbstractMoveFamily
+    idx::V
+end
+
+Comrade.nmembers(f::CoordinateWalks) = length(f.idx)
+Comrade.member_name(f::CoordinateWalks, k) = "walk[$k]"
+Comrade.move_name(::CoordinateWalks) = "walks"
+
+using Comrade.ComradeBase: rgetindex, rsetindex!
+
+function Comrade.propose(f::CoordinateWalks, k, x, u)
+    i = rgetindex(f.idx, k)
+    x′ = copy(x)
+    rsetindex!(x′, rgetindex(x, i) + u, i)
+    return x′, 0.0
+end
+
+walks = CoordinateWalks([1, 4])
+```
+
+[`mh_steps`](@ref) runs a family on a latent point of a transformed posterior, and
+[`adapt_scales!`](@ref) adapts the step scales from the statistics it returns:
+
+```julia
+using Random
+
+rng = Random.default_rng()
+tpost = transport_to(post, sp)
+mp = move_params(walks; τ = 0.1, n = 20)
+x = prior_sample(tpost)
+for i in 1:100
+    x, stats = mh_steps(rng, tpost, mp, x)
+    adapt_scales!(mp, stats, i <= 50 ? :warmup : :sampling)
+end
+mp.τ                     # the step scale of each member
+mp.counts.sampling       # proposed and accepted counts of each member
+```
+
+[`move_params`](@ref) builds `mp`: the family, one step scale per member `τ`, the number of
+steps per call `n`, the `target_accept` of the adaptation, and the counts. Each step of
+`mh_steps` draws a member uniformly, so every member is proposed equally often on average
+whatever `n` is. `stats` holds the `member`, `logα` and `accepted` of each step. During
+`:warmup`, `adapt_scales!` applies to each member's scale the same Robbins–Monro recursion
+that a `MoveSet` applies to its moves; during `:sampling` it only counts.
+
+With Reactant, `mh_steps` compiles as a whole: the point, the family's arrays, `τ` and the
+random number generator are device inputs, and the steps run as one loop with no branch on
+the member. For this the family's array fields need type parameters, as in
+`struct CoordinateWalks{V <: AbstractVector{Int}} <: Comrade.AbstractMoveFamily`, and
+`propose` must compile with a traced member index `k`. An optional `mp.nmax` makes the
+number of steps `mp.n` a runtime input: the random numbers are drawn for `nmax` steps and the
+first `n` run, so one compiled program serves any `n` up to `nmax`, including zero.
+
+```julia
+using Reactant
+
+tdev = transport_to(prepare_device(post, Comrade.ComradeBase.ReactantEx()), sp)
+mpd = (;
+    family = Reactant.to_rarray(walks), τ = Reactant.to_rarray(mp.τ),
+    n = Reactant.ConcreteRNumber(20), nmax = 20,
+)
+rngd = Reactant.ReactantRNG()
+xd = Reactant.to_rarray(x)
+check_family(walks, x)
+run = @compile mh_steps(rngd, tdev, mpd, xd)
+xd, stats = run(rngd, tdev, mpd, xd)
+adapt_scales!(mp, map(Array, stats), :warmup)
+```
+
+On the device, `stats.accepted` holds `1.0` or `0.0`, and the slots past `n` have
+`member = 0`, which `adapt_scales!` skips.
+
+[`mh_step`](@ref) is one step of one member from a given step, log uniform and log density,
+with no branch; a caller that runs several chains at once can batch it over the chains, drawing
+each chain's random numbers beforehand.
+
+Run [`check_family`](@ref) on a host point before compiling. A compiled program clamps an
+index that is out of range instead of raising an error, so a member that reads or writes
+past the end of the point would run silently with the wrong coordinates. `check_family`
+proposes once with each member on the host and names any member that throws, modifies its
+input, changes the length of the point, or returns a non-finite log-determinant. It is much
+cheaper than [`check_move`](@ref), which also tests that the proposals are correct.
+
+A family can also be one of the moves of a [`MoveSet`](@ref), on a host position only. Its `rounds` are its steps per
+call, each of a uniformly drawn member; `initial_scale` is the starting scale of every
+member; and [`move_summary`](@ref) reports one scale per member in `τ` and the counts of
+each member in `bystep`, keyed by member name. [`check_move`](@ref) on a family checks each
+member as a move of its own and returns one result per member.
+
 ## Checking a move
 
 Run [`check_move`](@ref) on every new move before using it in a sampler. It takes the move,

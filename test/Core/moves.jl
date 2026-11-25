@@ -125,6 +125,207 @@ Comrade.move_name(::_BadStep) = "badstep"
     @test_throws "at least one component" ComponentwiseNormalStep(0)
 end
 
+# Member k adds `u` to coordinate `ishift[k]` and `-u/2` to the two coordinates from
+# `bstart[k]` on. When the three coordinates are the latents of log-normal parameters with a
+# common σ, the product of the three parameters is unchanged.
+struct _ProductFamily{V <: AbstractVector} <: Comrade.AbstractMoveFamily
+    ishift::V
+    bstart::V
+end
+Comrade.nmembers(f::_ProductFamily) = length(f.ishift)
+Comrade.member_name(::_ProductFamily, k) = "product[$k]"
+Comrade.move_name(::_ProductFamily) = "product"
+Comrade.likelihood_invariant(::_ProductFamily) = true
+function Comrade.propose(f::_ProductFamily, k, x, u)
+    i, b = Comrade._rget(f.ishift, k), Comrade._rget(f.bstart, k)
+    x′ = Comrade._with_coordinate(x, i, Comrade._rget(x, i) + u)
+    return Comrade._with_block(x′, b, Comrade._block(x, b, 2) .- u / 2), 0.0
+end
+
+# Member k adds `u + δ` to coordinate `idx[k]`; only `δ = 0` is reversible.
+struct _WalkFamily{V <: AbstractVector} <: Comrade.AbstractMoveFamily
+    idx::V
+    δ::Float64
+end
+_WalkFamily(idx) = _WalkFamily(idx, 0.0)
+Comrade.nmembers(f::_WalkFamily) = length(f.idx)
+Comrade.member_name(::_WalkFamily, k) = "walk[$k]"
+Comrade.move_name(::_WalkFamily) = "walk"
+function Comrade.propose(f::_WalkFamily, k, x, u)
+    i = Comrade._rget(f.idx, k)
+    return Comrade._with_coordinate(x, i, Comrade._rget(x, i) + u + f.δ), 0.0
+end
+
+# Member k adds `u` to coordinate `k` and returns the log-determinant `logdets[k]`.
+struct _LogdetFamily <: Comrade.AbstractMoveFamily
+    logdets::Vector{Float64}
+end
+Comrade.nmembers(f::_LogdetFamily) = length(f.logdets)
+Comrade.member_name(::_LogdetFamily, k) = "logdet[$k]"
+Comrade.move_name(::_LogdetFamily) = "logdet"
+Comrade.propose(f::_LogdetFamily, k, x, u) = Comrade._with_coordinate(x, k, x[k] + u), f.logdets[k]
+
+_family_prior() = (
+    a = Dists.LogNormal(0.0, 0.3), b = Dists.LogNormal(0.0, 0.3),
+    c = Dists.LogNormal(0.0, 0.3), φ = Dists.Normal(0.0, 3.0),
+)
+
+@testset "move families" begin
+    x = collect(1.0:5.0)
+    @test Comrade._block(x, 2, 3) == [2.0, 3.0, 4.0]
+    @test Comrade._with_block(x, 2, [0.0, 0.0]) == [1.0, 0.0, 0.0, 4.0, 5.0] && x == 1:5
+    @test Comrade._with_coordinate(x, Int32(5), 0.0) == [1.0, 2.0, 3.0, 4.0, 0.0] && x == 1:5
+    @test_throws BoundsError Comrade._block(x, 4, 3)
+    @test_throws BoundsError Comrade._with_block(x, 5, [0.0, 0.0])
+
+    _, vis, _, _, _ = load_data()
+    g = imagepixels(μas2rad(150.0), μas2rad(150.0), 8, 8)
+    post = VLBIPosterior(SkyModel(_moves_toy_sky, _family_prior(), g), vis)
+    sp = Comrade.PT.StdNormal()
+    rng = Random.Xoshiro(5)
+    θs = [prior_sample(rng, post) for _ in 1:3]
+    prod = _ProductFamily([1, 3], [2, 1])
+    walk = _WalkFamily([1, 4])
+    leaky = _ProductFamily([1, 3, 1], [2, 1, 3])
+
+    @testset "check_move per member: $(Comrade._space_name(space))" for space in (nothing, sp)
+        r = check_move(prod, post, θs; space, rng, τ = 0.3, nprior = 400)
+        @test length(r) == 2
+        @test all(m -> m.reversal < 1.0e-12 && m.logdet < 1.0e-6 && m.loglikelihood < 1.0e-8, r)
+        @test all(m -> length(m.ks) == 3 && all(<=(m.ks_critical), m.ks), r)
+        r = check_move(walk, post, θs; space, rng, nprior = 400)
+        @test length(r) == 2 && all(m -> only(m.ks) <= m.ks_critical, r)
+    end
+    @test_throws "move product[3] changed the log-likelihood" check_move(leaky, post, θs; rng)
+
+    xc = Comrade.inverse(asflat(post), θs[1])
+    @test isnothing(check_family(prod, xc)) && isnothing(check_family(walk, xc))
+    @test_throws r"member product\[2\] of product fails to propose with step 0.0: BoundsError" check_family(_ProductFamily([1, 4], [2, 4]), xc)
+    @test_throws "member logdet[2] of logdet returns the log-determinant NaN" check_family(_LogdetFamily([0.0, NaN]), xc)
+    @test_throws "move walk[1] is not reversed by its reverse step" check_move(_WalkFamily([1, 4], 0.1), post, θs; rng)
+
+    @testset "mh_steps: $(Comrade._space_name(space))" for space in (nothing, sp)
+        tpost = isnothing(space) ? asflat(post) : Comrade.transport_to(post, space)
+        x0 = Comrade.inverse(tpost, θs[1])
+        mp = move_params(prod; τ = [0.2, 0.3], n = 200)
+        x1, st = mh_steps(Random.Xoshiro(1), tpost, mp, x0)
+        @test keys(st) == (:member, :logα, :accepted)
+        @test length(st.member) == length(st.logα) == length(st.accepted) == 200
+        @test 60 < count(==(1), st.member) < 140 && all(in(1:2), st.member)
+        @test any(st.accepted) && !all(st.accepted)
+        @test x1 != x0
+        @test Comrade.loglikelihood(post, transform(tpost, x1)) ≈ Comrade.loglikelihood(post, θs[1]) rtol = 1.0e-8
+        @test mh_steps(Random.Xoshiro(1), tpost, mp, x0)[1] == x1
+
+        # `mh_step` makes the steps of `mh_steps` one at a time from the same numbers
+        for fam in (prod, walk)
+            member, steps, logu = Comrade._family_draws(Random.Xoshiro(5), [0.2, 0.3], 2, 30)
+            xs, st = Comrade._mh_steps(tpost, fam, x0, member, steps, logu, 30)
+            invariant = Comrade.likelihood_invariant(fam)
+            x, lp = x0, invariant ? 0.0 : logdensityof(tpost, x0)
+            for s in 1:30
+                x, lp, a, acc = mh_step(tpost, fam, x, member[s], steps[s], logu[s], lp)
+                @test isequal(a, st.logα[s]) && acc == st.accepted[s]
+            end
+            @test x == xs
+            @test isequal(
+                mh_step(tpost, fam, x0, 2, 0.1, -1.0),
+                mh_step(tpost, fam, x0, 2, 0.1, -1.0, invariant ? 0.0 : logdensityof(tpost, x0))
+            )
+        end
+
+        # `log α` of an invariant family, from the prior alone, is the change in the full log
+        # density; the walk family's comes from the full log density
+        for fam in (prod, walk)
+            r = Random.Xoshiro(2)
+            _, s1 = mh_steps(r, tpost, move_params(fam; τ = 0.3, n = 1), x0)
+            r = Random.Xoshiro(2)
+            k = only(rand(r, 1:2, 1))
+            u = 0.3 * only(randn(r, 1))
+            x′, _ = Comrade.propose(fam, k, x0, u)
+            @test only(s1.member) == k
+            ℓ0 = Comrade.logdensityof(tpost, x0)
+            @test only(s1.logα) ≈ Comrade.logdensityof(tpost, x′) - ℓ0 atol = 1.0e-9 * abs(ℓ0)
+        end
+        xw, sw = mh_steps(Random.Xoshiro(3), tpost, move_params(walk; τ = 0.05, n = 50), x0)
+        @test any(sw.accepted) && xw != x0
+
+        @test mh_steps(rng, tpost, move_params(prod; n = 0), x0)[1] === x0
+        x5, s5 = mh_steps(Random.Xoshiro(1), tpost, merge(mp, (; n = 5, nmax = 20)), x0)
+        @test length(s5.member) == 20 && all(in(1:2), s5.member[1:5]) && all(==(0), s5.member[6:end])
+        @test all(isnan, s5.logα[6:end]) && !any(s5.accepted[6:end])
+        @test_throws "mp.n must be an integer in 0:20, got 21" mh_steps(rng, tpost, merge(mp, (; n = 21, nmax = 20)), x0)
+        @test_throws "mp.τ has 1 entries for the 2 members of product" mh_steps(rng, tpost, (; family = prod, τ = [0.1], n = 1), x0)
+        @test_throws DimensionMismatch mh_steps(rng, tpost, mp, x0[1:3])
+        @test_throws "mp.family must be an AbstractMoveFamily" mh_steps(rng, tpost, (; family = _SheetToy(), τ = [0.1], n = 1), x0)
+    end
+    @test_throws "τ has 3 entries for the 2 members of product" move_params(prod; τ = [0.1, 0.1, 0.1])
+    @test_throws "the step scales must be positive" move_params(prod; τ = 0)
+    @test_throws "target_accept must lie in (0, 1)" move_params(prod; target_accept = 1)
+
+    # The acceptance of an invariant family never reads the likelihood, so prior draws passed
+    # through `mh_steps` stay prior draws on the coordinates it changes.
+    tstd = Comrade.transport_to(post, sp)
+    mpp = move_params(prod; τ = 1.0, n = 10)
+    prng = Random.Xoshiro(31)
+    nd = 300
+    moved = map(1:nd) do _
+        x = randn(prng, Comrade.dimension(tstd))
+        for _ in 1:3
+            x, _ = mh_steps(prng, tstd, mpp, x)
+        end
+        x[1:3]
+    end
+    fresh = [randn(prng, 3) for _ in 1:nd]
+    crit = Comrade._ks_critical(1.0e-3, 3, nd)
+    @test all(i -> Comrade._ks_statistic(getindex.(moved, i), getindex.(fresh, i)) <= crit, 1:3)
+
+    @testset "adapt_scales!" begin
+        mp = move_params(prod; τ = 0.1, target_accept = 0.45)
+        st = (member = [1, 2, 1], logα = [0.0, -Inf, NaN], accepted = [true, false, false])
+        @test adapt_scales!(mp, st, :warmup) === mp
+        @test mp.counts.warmup.proposed == [2, 1] && mp.counts.warmup.accepted == [1, 0]
+        @test mp.τ ≈ [0.1 * exp(0.55) * exp(-0.45 / 2^0.6), 0.1 * exp(-0.45)]
+        τ = copy(mp.τ)
+        adapt_scales!(mp, st, :sampling)
+        @test mp.τ == τ && mp.counts.sampling.proposed == [2, 1] && mp.counts.warmup.proposed == [2, 1]
+        @test_throws "unknown sampler phase" adapt_scales!(mp, st, :burnin)
+        adapt_scales!(mp, (member = [0], logα = [NaN], accepted = [false]), :warmup)
+        @test mp.τ == τ && mp.counts.warmup.proposed == [2, 1]
+
+        # from too large a scale, warmup shrinks every member's scale; the latent prior is
+        # N(0, I), so the scales settle near 2
+        mp = move_params(prod; τ = 8.0, n = 50)
+        x = Comrade.inverse(tstd, θs[2])
+        for _ in 1:20
+            x, s = mh_steps(rng, tstd, mp, x)
+            adapt_scales!(mp, s, :warmup)
+        end
+        @test all(τ -> 0.5 < τ < 5.0, mp.τ) && sum(mp.counts.warmup.proposed) == 1000
+    end
+
+    @testset "MoveSet with families" begin
+        tflat = asflat(post)
+        x0 = Comrade.inverse(tflat, θs[1])
+        ms = MoveSet(post, (prod, walk); θ0 = θs[1], rounds = [6, 4], initial_scale = [0.2, 0.05])
+        @test ms.free == [true, false]
+        x1 = @test_logs (:info, r"moves after warmup(.|\n)*product\s*│(.|\n)*walk\s*│") ms(copy(x0), tflat, :warmup, Random.Xoshiro(1))
+        @test x1 != x0
+        s = move_summary(ms)
+        @test [m.warmup.proposed for m in s] == [6, 4]
+        @test s[1].τ isa Vector && length(s[1].τ) == 2 && s[1].τ != [0.2, 0.2]
+        @test sort(collect(keys(s[1].bystep))) == ["product[1]", "product[2]"]
+        @test sum(v[1] for v in values(s[1].bystep)) == 6
+        τ = s[1].τ
+        ms(x1, tflat, :sampling, Random.Xoshiro(2))
+        @test move_summary(ms)[1].τ == τ && move_summary(ms)[1].sampling.proposed == 6
+
+        @test_throws "move product[3] changed the log-likelihood" MoveSet(post, (leaky,); θ0 = θs[1])
+        @test_throws "changed the likelihood" MoveSet(post, (_ProductFamily([1], [3]),); rounds = 20)(x0, tflat, :sampling, Random.Xoshiro(3))
+        @test_throws "a family needs at least one" MoveSet(post, (_WalkFamily(Int[]),))
+    end
+end
+
 # A small model with a gain log-amplitude chain `lg` (fitted OU hyperparameters) and a
 # real-line phase chain `gp` with a reference site: V = f1 · gᵢ conj(gⱼ) · Gaussian.
 _moves_gm_data() = extract_table(

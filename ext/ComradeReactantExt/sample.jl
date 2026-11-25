@@ -218,6 +218,13 @@ end
 # `Comrade.MoveSet` on a device position: the log density is that of the device posterior,
 # the traceable moves of a call run as one program, and other moves propose on the host.
 function Comrade._compile_moves(ms::Comrade.MoveSet, tpost, position::Reactant.AbstractConcreteArray)
+    fams = [Comrade.move_name(m) for m in ms.moves if m isa Comrade.AbstractMoveFamily]
+    isempty(fams) || throw(
+        ArgumentError(
+            "the move families $(join(fams, ", ")) run on a device position through " *
+                "`mh_steps`, not a MoveSet"
+        )
+    )
     data = map(v -> v isa AbstractArray ? Reactant.to_rarray(v) : v, Base.structdiff(ms.ctx, NamedTuple{(:view,)}))
     ctx = Comrade._bind_context(data, tpost)
     zd = Reactant.to_rarray(collect(Float64, vec(Array(position))))

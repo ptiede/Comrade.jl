@@ -118,7 +118,8 @@ Supertype of Metropolis–Hastings moves on the latent point of a posterior. A m
 
 `propose` must not modify `x`. Proposing with the reverse step from the proposal must return
 to `x` with the opposite log-determinant.
-[`check_move`](@ref) tests a move.
+[`check_move`](@ref) tests a move. An [`AbstractMoveFamily`](@ref) implements a different
+protocol.
 """
 abstract type AbstractMove end
 
@@ -261,9 +262,19 @@ end
 
 _rget(x, i) = ComradeBase.rgetindex(x, i)
 
-function _with_coordinate(x, i::Int, v)
+# Copies of `x` with coordinate `i`, or the block of coordinates from index `start` on,
+# replaced by `v`, and a view of the `L` coordinates from `start` on.
+function _with_coordinate(x, i, v)
     x′ = copy(x)
     ComradeBase.rsetindex!(x′, v, i)
+    return x′
+end
+
+_block(x, start, L) = view(x, range(start; length = L))
+
+function _with_block(x, start, v)
+    x′ = copy(x)
+    x′[range(start; length = length(v))] = v
     return x′
 end
 

@@ -3,19 +3,34 @@
 
 export MoveSet, move_summary, move_seconds, check_moveset
 
-# `logscales` holds the log step scales: none for a move without one, one per component for a
-# componentwise move. `counts[phase]` and `bystep[label]` are `[proposed, accepted]`.
+# The step distribution of a move family: a member drawn uniformly from `1:n`, and a normal
+# step at that member's step scale.
+struct _FamilyStep
+    n::Int
+end
+
+_move_distribution(m::AbstractMoveFamily) = _FamilyStep(_checked_nmembers(m))
+_move_distribution(m) = _step_distribution(m)
+
+const _Counts = @NamedTuple{proposed::Vector{Int}, accepted::Vector{Int}}
+
+# The step scales and counts of one move, as `adapt_scales!` takes them. A plain move has one
+# member, a componentwise move one per component, a family one per member of the family. `τ`
+# holds the step scale of each member, and is empty for a move without one.
+# `bystep[label]` is `[proposed, accepted]`.
 struct _MoveStats
-    logscales::Vector{Float64}
-    counts::Dict{Symbol, Vector{Int}}
+    τ::Vector{Float64}
+    target_accept::Float64
+    counts::@NamedTuple{warmup::_Counts, sampling::_Counts}
     bystep::Dict{Any, Vector{Int}}
 end
 
-_MoveStats(d, τ) =
-    _MoveStats(fill(log(τ), _nscales(d)), Dict(:warmup => [0, 0], :sampling => [0, 0]), Dict{Any, Vector{Int}}())
+_MoveStats(d, τ, target) = _MoveStats(
+    fill(Float64(τ), _nscales(d)), target, _member_counts(max(_nscales(d), 1)), Dict{Any, Vector{Int}}()
+)
 
 _nscales(::NormalStep) = 1
-_nscales(d::ComponentwiseNormalStep) = d.n
+_nscales(d::Union{ComponentwiseNormalStep, _FamilyStep}) = d.n
 _nscales(d) = 0
 
 # Warmup calls since the last logged table: accepted proposals per move, the calls, their
@@ -34,12 +49,13 @@ _MoveTally(n) = _MoveTally(zeros(Int, n), 0, 0.0, nothing)
             rng = Random.default_rng())
 
 A set of [`AbstractMove`](@ref)s in the latent space `space` of `post`, with their step scales
-and acceptance statistics.
+and acceptance statistics. A move may be an [`AbstractMoveFamily`](@ref): each of its
+proposals is of a uniformly drawn member, and each member has its own step scale.
 
   - `rounds`: proposals of each move per call.
   - `initial_scale`: the starting step scale of moves with a [`NormalStep`](@ref) or
-    [`ComponentwiseNormalStep`](@ref); ignored for other moves, whose entries may be
-    `nothing`.
+    [`ComponentwiseNormalStep`](@ref), and of every member of a family; ignored for other
+    moves, whose entries may be `nothing`.
   - `target_accept`: the acceptance rate the step scales adapt toward during warmup.
   - `θ0`: a parameter point. If given, construction checks there that every
     [`likelihood_invariant`](@ref) move leaves the likelihood unchanged, and that the
@@ -100,7 +116,7 @@ function MoveSet(
         throw(ArgumentError("every move must be an AbstractMove"))
     names = map(move_name, moves)
     allunique(names) || throw(ArgumentError("move names must be distinct, got $(collect(names))"))
-    dists = map(_step_distribution, moves)
+    dists = map(_move_distribution, moves)
     for (m, d) in zip(moves, dists)
         (traceable(m) && !(d isa NormalStep)) && throw(
             ArgumentError("move $(move_name(m)) is traceable but does not have a NormalStep")
@@ -136,6 +152,13 @@ function MoveSet(
     if !isnothing(θ0)
         x0 = inverse(view.tbase, θ0)
         for j in 1:n
+            if dists[j] isa _FamilyStep
+                free[j] || continue
+                for m in _members(moves[j])
+                    _check_invariance(m, ctx, x0; step = scales[j] * randn(rng))
+                end
+                continue
+            end
             step = _draw_step(dists[j], rng, scales[j])
             likelihood_invariant(moves[j]) && _check_invariance(moves[j], ctx, x0; step)
             dists[j] isa ComponentwiseNormalStep && _check_components(moves[j], x0, step, ctx)
@@ -143,7 +166,7 @@ function MoveSet(
     end
     return MoveSet(
         moves, dists, ctx, Int.(r), scales, Float64.(ta),
-        [_MoveStats(dists[j], scales[j]) for j in 1:n], free,
+        [_MoveStats(dists[j], scales[j], ta[j]) for j in 1:n], free,
         isnothing(output) ? nothing : String(output), Ref{Any}(nothing), Ref(0.0), _MoveTally(n)
     )
 end
@@ -222,13 +245,8 @@ _traced_moves(ms::MoveSet) = [j for j in eachindex(ms.moves) if traceable(ms.mov
 
 # One step of move `j` with `step` from `x`, whose log density is `ℓ`, and the uniform
 # `logu`: the point and its log density after the step, `log α`, and whether it was accepted.
-function _transition(k, free, j, x, ℓ, step, logu)
-    x′, logdet = k.propose(j, x, step)
-    ℓ′ = free ? ℓ + k.prior_delta(x, x′) : k.logdensity(x′)
-    logα = ℓ′ - ℓ + logdet
-    accepted = !isnan(logα) && logu < logα
-    return accepted ? x′ : x, accepted ? ℓ′ : ℓ, logα, accepted
-end
+_transition(k, free, j, x, ℓ, step, logu) =
+    _mh_step(k.propose, free, k.logdensity, k.prior_delta, x, ℓ, j, step, logu)
 
 # The traceable moves' steps of one call: step `s` is the step `steps[s]` of move
 # `tj[order[s]]`, with the uniform `logu[s]`.
@@ -276,20 +294,6 @@ end
 
 _count!(c, accepted) = (c[1] += 1; c[2] += accepted; c)
 
-function _record_components!(st::_MoveStats, phase::Symbol, α, accepted, target, labels)
-    c = st.counts[phase]
-    c[1] += length(α)
-    c[2] += count(accepted)
-    for i in eachindex(α)
-        _count!(get!(() -> [0, 0], st.bystep, labels[i]), accepted[i])
-    end
-    if phase === :warmup
-        sweeps = st.counts[:warmup][1] ÷ length(α)
-        st.logscales .= _adapt.(st.logscales, α, target, sweeps)
-    end
-    return st
-end
-
 # One round of the componentwise move `j` on the host: a step for every component, each
 # accepted in turn from the prior alone. Returns the point, its log density and the number of
 # components accepted.
@@ -300,34 +304,50 @@ function _componentwise_round(ms::MoveSet, j, k, x, ℓ, phase, rng)
     x′, logdet = k.host_propose(j, xh, _draw_step(ms.dists[j], rng, _step_scale(ms.dists[j], st)))
     cs = component_coords(m)
     view = ms.ctx.view
-    α = zeros(length(cs))
+    logα = zeros(length(cs))
     accepted = falses(length(cs))
     for (i, c) in pairs(cs)
         xc = copy(xh)
         xc[c] = x′[c]
         Δ = _prior_delta(space(view), view.tbase, xh, xc)
         a = Δ + logdet[i]
-        accepted[i] = !isnan(a) && log(rand(rng)) < a
-        α[i] = _accept_prob(a)
+        accepted[i] = log(rand(rng)) < a
+        logα[i] = a
         if accepted[i]
             xh = xc
             ℓ += Δ
         end
     end
-    _record_components!(st, phase, α, accepted, ms.target_accept[j], [component_label(m, i) for i in eachindex(cs)])
+    adapt_scales!(st, (; member = eachindex(cs), logα, accepted), phase)
     return any(accepted) ? k.upload(xh, x) : x, ℓ, count(accepted)
 end
 
-function _record!(st::_MoveStats, phase::Symbol, logα, accepted::Bool, target, label)
-    _count!(st.counts[phase], accepted)
-    isnothing(label) || _count!(get!(() -> [0, 0], st.bystep, label), accepted)
-    phase === :warmup &&
-        (st.logscales .= _adapt.(st.logscales, _accept_prob(logα), target, st.counts[:warmup][1]))
-    return st
+# One step of the family `j`: a uniformly drawn member, proposed on the host.
+function _family_round(ms::MoveSet, j, kern, x, ℓ, phase, rng)
+    fam = ms.moves[j]
+    st = ms.stats[j]
+    k = rand(rng, eachindex(st.τ))
+    u = st.τ[k] * randn(rng)
+    function propose_at(i, z, v)
+        y, logdet = propose(fam, i, kern.download(z), v)
+        return kern.upload(y, z), logdet
+    end
+    x, ℓ, logα, accepted = _mh_step(
+        propose_at, ms.free[j], kern.logdensity, kern.prior_delta, x, ℓ, k, u, log(rand(rng))
+    )
+    adapt_scales!(st, (member = (k,), logα = (logα,), accepted = (accepted,)), phase)
+    return x, ℓ, accepted
 end
 
-_accept_prob(logα) = isnan(logα) ? 0.0 : min(1.0, exp(logα))
-_adapt(logτ, α, target, n) = clamp(logτ + (α - target) / n^0.6, log(1.0e-8), log(10.0))
+function _record!(st::_MoveStats, phase::Symbol, logα, accepted::Bool, label)
+    isnothing(label) || _count!(get!(() -> [0, 0], st.bystep, label), accepted)
+    if isempty(st.τ)
+        _count_member!(st.counts[phase], 1, accepted)
+    else
+        adapt_scales!(st, (member = (1,), logα = (logα,), accepted = (accepted,)), phase)
+    end
+    return st
+end
 
 function (ms::MoveSet)(
         position, tpost, phase::Symbol, rng::AbstractRNG;
@@ -361,7 +381,7 @@ function (ms::MoveSet)(
         for (s, c) in pairs(order)
             j = tj[c]
             label = step_label(ms.moves[j], steps[s])
-            _record!(ms.stats[j], phase, logα[s], accepted[s], ms.target_accept[j], label)
+            _record!(ms.stats[j], phase, logα[s], accepted[s], label)
             nacc[j] += accepted[s]
         end
     end
@@ -374,9 +394,14 @@ function (ms::MoveSet)(
             nacc[j] += a
             continue
         end
+        if d isa _FamilyStep
+            x, ℓ, a = _family_round(ms, j, k, x, ℓ, phase, rng)
+            nacc[j] += a
+            continue
+        end
         s = _draw_step(d, rng, _step_scale(d, st))
         x, ℓ, logα, accepted = _transition(k, ms.free[j], j, x, ℓ, s, log(rand(rng)))
-        _record!(st, phase, logα, accepted, ms.target_accept[j], step_label(m, s))
+        _record!(st, phase, logα, accepted, step_label(m, s))
         nacc[j] += accepted
     end
     changed = [move_name(m) for (j, m) in enumerate(ms.moves) if ms.free[j] && nacc[j] > 0]
@@ -428,14 +453,14 @@ function _log_warmup_moves!(ms::MoveSet, nacc, dt, step, total, report)
 end
 
 # One row per move: proposals accepted over `calls` calls, proposals made, the acceptance
-# rate, and the step scale (the geometric mean over components for a componentwise move;
-# blank for moves without one).
+# rate, and the step scale (the geometric mean over components or members; blank for moves
+# without one).
 function _moves_table(ms::MoveSet, nacc, calls)
     rows = map(enumerate(ms.moves)) do (j, m)
         d = ms.dists[j]
         st = ms.stats[j]
         nprop = calls * (d isa ComponentwiseNormalStep ? ms.rounds[j] * d.n : ms.rounds[j])
-        τ = isempty(st.logscales) ? nothing : exp(sum(st.logscales) / length(st.logscales))
+        τ = isempty(st.τ) ? nothing : exp(sum(log, st.τ) / length(st.τ))
         return [
             move_name(m), string(nacc[j]), string(nprop),
             @sprintf("%.0f%%", 100 * nacc[j] / nprop),
@@ -460,26 +485,40 @@ move_seconds(ms::MoveSet) = ms.seconds[]
     move_summary(ms::MoveSet) -> Vector{NamedTuple}
 
 Statistics for each move: `name`; the current step scale `τ` (a vector for a componentwise
-move, `nothing` for a move without one); `rounds`; the `proposed` and `accepted` counts in
-`warmup` and `sampling`; and `bystep`, the counts per [`step_label`](@ref) (per
-[`component_label`](@ref) for a componentwise move) as `label => [proposed, accepted]`.
+move or a move family, `nothing` for a move without one); `rounds`; the `proposed` and
+`accepted` counts in `warmup` and `sampling`; and `bystep`, the counts per
+[`step_label`](@ref) (per [`component_label`](@ref) for a componentwise move, per
+[`member_name`](@ref) for a family) as `label => [proposed, accepted]`.
 """
 function move_summary(ms::MoveSet)
     return map(enumerate(ms.moves)) do (j, m)
         st = ms.stats[j]
+        w, s = st.counts.warmup, st.counts.sampling
         (;
             name = move_name(m),
             τ = _step_scale(ms.dists[j], st),
             rounds = ms.rounds[j],
-            warmup = (proposed = st.counts[:warmup][1], accepted = st.counts[:warmup][2]),
-            sampling = (proposed = st.counts[:sampling][1], accepted = st.counts[:sampling][2]),
-            bystep = copy(st.bystep),
+            warmup = (proposed = sum(w.proposed), accepted = sum(w.accepted)),
+            sampling = (proposed = sum(s.proposed), accepted = sum(s.accepted)),
+            bystep = _bystep(m, ms.dists[j], st),
         )
     end
 end
 
-_step_scale(::NormalStep, st) = exp(only(st.logscales))
-_step_scale(::ComponentwiseNormalStep, st) = exp.(st.logscales)
+function _bystep(m, ::Union{ComponentwiseNormalStep, _FamilyStep}, st)
+    w, s = st.counts.warmup, st.counts.sampling
+    return Dict{Any, Vector{Int}}(
+        _member_label(m, i) => [w.proposed[i] + s.proposed[i], w.accepted[i] + s.accepted[i]]
+            for i in eachindex(st.τ)
+    )
+end
+_bystep(m, d, st) = copy(st.bystep)
+
+_member_label(m::AbstractMoveFamily, i) = member_name(m, i)
+_member_label(m, i) = component_label(m, i)
+
+_step_scale(::NormalStep, st) = only(st.τ)
+_step_scale(::Union{ComponentwiseNormalStep, _FamilyStep}, st) = copy(st.τ)
 _step_scale(d, st) = nothing
 
 # The KS statistics and their critical value of Geweke's joint-distribution test of the
@@ -519,8 +558,13 @@ function _check_geweke(ms::MoveSet, idx, dirs, n, steps, ks_alpha, rng)
             "$(length(dirs)) move directions and the log-likelihood against a critical " *
             "value $(round(crit; digits = 3))"
     )
-    return ks, crit, [st.counts[:sampling][2] / st.counts[:sampling][1] for st in ms.stats]
+    return ks, crit, [sum(st.counts.sampling.accepted) / sum(st.counts.sampling.proposed) for st in ms.stats]
 end
+
+# The moves of `m` that each take one step distribution, with the distribution and the step
+# scale: each member of a family, or `m` itself.
+_single_moves(m, ::_FamilyStep, st) = [(f, NormalStep(), st.τ[f.k]) for f in _members(m)]
+_single_moves(m, d, st) = [(m, d, _step_scale(d, st))]
 
 """
     check_moveset(ms::MoveSet; ngeweke, geweke_steps = 10, rng = Random.default_rng(),
@@ -528,9 +572,9 @@ end
 
 Geweke's joint-distribution test (see [`check_move`](@ref)) of one call of `ms` at its current
 step scales, with `ngeweke` replicates of `geweke_steps` steps. It compares up to `ncoords`
-of the coordinates each move changes, and the position along each move's direction. Returns
-`geweke`, `geweke_critical` and `geweke_accept` (one rate per move). Throws if a KS statistic
-exceeds its critical value.
+of the coordinates each move (each member of a move family) changes, and the position along
+each such move's direction. Returns `geweke`, `geweke_critical` and `geweke_accept` (one rate
+per move). Throws if a KS statistic exceeds its critical value.
 """
 function check_moveset(
         ms::MoveSet; ngeweke::Integer, geweke_steps::Integer = 10,
@@ -544,13 +588,12 @@ function check_moveset(
         initial_scale = ms.initial_scale, target_accept = ms.target_accept
     )
     for (a, b) in zip(run.stats, ms.stats)
-        a.logscales .= b.logscales
+        a.τ .= b.τ
     end
     xs = prior_sample(rng, view.tbase, 10)
-    moved = map(eachindex(ms.moves)) do j
-        st = ms.stats[j]
-        d = ms.dists[j]
-        changed, direction = _first_change(ms.moves[j], d, xs, ms.ctx, rng, _step_scale(d, st))
+    singles = reduce(vcat, [_single_moves(ms.moves[j], ms.dists[j], ms.stats[j]) for j in eachindex(ms.moves)])
+    moved = map(singles) do (m, d, τ)
+        changed, direction = _first_change(m, d, xs, ms.ctx, rng, τ)
         return _spread(changed, ncoords), direction
     end
     idx = sort!(unique(reduce(vcat, first.(moved))))
