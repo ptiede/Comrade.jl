@@ -4,6 +4,7 @@ using Adapt
 using AbstractMCMC
 using Accessors: @set, getproperties, setproperties
 using ArgCheck: @argcheck
+import ConstructionBase
 using DensityInterface
 import Distributions as Dists
 using DocStringExtensions
