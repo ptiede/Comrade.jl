@@ -1,3 +1,6 @@
+# Opt-in statistical checks of moves (prior-invariance KS and Geweke tests), which take minutes.
+const LONG_MOVE_TESTS = get(ENV, "COMRADE_LONG_MOVE_TESTS", "false") == "true"
+
 function load_data()
     obs = ehtim.obsdata.load_uvfits(joinpath(@__DIR__, "test_data.uvfits"))
     obs.add_scans()

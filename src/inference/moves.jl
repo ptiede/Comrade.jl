@@ -13,11 +13,17 @@ The parameters of `post` in a latent space: the flat space of [`asflat`](@ref)
 such as `(:sky, :σa)` or `(:instrument, :lg1)`, and is read and written with
 [`coords`](@ref), [`value`](@ref) and [`latent`](@ref). `view.tbase` is the transformed
 posterior.
+
+    CoordinateView(tpost::TransformedVLBIPosterior)
+
+The view over the transformed posterior `tpost`, in the space it samples.
 """
 struct CoordinateView{T, N}
     tbase::T
     root::N
 end
+
+CoordinateView(tpost::TransformedVLBIPosterior) = CoordinateView(tpost, PT.transport_node(tpost.transform))
 
 function CoordinateView(post::VLBIPosterior, space = nothing)
     space isa Union{Nothing, PT.StdNormal} || throw(
@@ -113,8 +119,8 @@ _block_latent_like(::TV.ArrayTransformation{TV.Identity}, v, x) = vec(v)
 
 Supertype of Metropolis–Hastings moves on the latent point of a posterior. A move implements
 [`propose`](@ref), [`step_distribution`](@ref) and [`move_name`](@ref), and may implement
-[`likelihood_invariant`](@ref), [`step_label`](@ref), [`component_label`](@ref),
-[`context_data`](@ref) and [`traceable`](@ref).
+[`likelihood_invariant`](@ref), [`step_label`](@ref), [`component_label`](@ref) and
+[`traceable`](@ref).
 
 `propose` must not modify `x`. Proposing with the reverse step from the proposal must return
 to `x` with the opposite log-determinant.
@@ -159,11 +165,12 @@ struct SymmetricDiscreteStep{D, R}
 end
 
 """
-    propose(move, x, step, ctx)
+    propose(move, view::CoordinateView, x, step)
 
-The proposal of `move` from the latent point `x`: `(x′, logdet)` with
-`logdet = log|det ∂x′/∂x|` (one per component for a [`ComponentwiseNormalStep`](@ref)).
-`ctx` comes from [`move_context`](@ref).
+The proposal of `move` from the latent point `x` of the posterior that `view` covers:
+`(x′, logdet)` with `logdet = log|det ∂x′/∂x|` (one per component for a
+[`ComponentwiseNormalStep`](@ref)). A move reads parameters through `view` and stores any
+other data it needs in its fields.
 """
 function propose end
 
@@ -192,20 +199,11 @@ checks that the likelihood did not change.
 likelihood_invariant(::AbstractMove) = false
 
 """
-    context_data(move, view) -> NamedTuple
-
-Arrays that `move` reads from `ctx` in [`propose`](@ref) (default none).
-[`update_context!`](@ref) replaces their contents.
-"""
-context_data(::AbstractMove, view) = NamedTuple()
-
-"""
     traceable(move) -> Bool
 
 Whether [`propose`](@ref) for `move` compiles with Reactant (default `false`). On a device
-position, [`MoveSet`](@ref) runs such a proposal on the device, with `ctx.view` over the
-device posterior. A traceable move has a [`NormalStep`](@ref) and reads every array it needs
-from `ctx` rather than capturing it.
+position, [`MoveSet`](@ref) runs such a proposal on the device, with a view over the device
+posterior. A traceable move has a [`NormalStep`](@ref).
 """
 traceable(::AbstractMove) = false
 
@@ -250,16 +248,6 @@ _draw_step(d::SymmetricDiscreteStep, rng, τ) = d.draw(rng)
 _reverse_step(::Union{NormalStep, ComponentwiseNormalStep}, u) = -u
 _reverse_step(d::SymmetricDiscreteStep, step) = d.reverse(step)
 
-"""
-    move_context(view::CoordinateView, moves) -> NamedTuple
-
-The `ctx` argument of [`propose`](@ref): `(; view, ...)` merged with the `context_data` of
-every move.
-"""
-function move_context(view::CoordinateView, moves)
-    return foldl((c, m) -> merge(c, context_data(m, view)), moves; init = (; view))
-end
-
 _rget(x, i) = ComradeBase.rgetindex(x, i)
 
 # Copies of `x` with coordinate `i`, or the block of coordinates from index `start` on,
@@ -280,39 +268,37 @@ end
 
 """
     CompensatedMove(name, view, shift, block, compensate; index = 1,
-                    logdet = (vb, x, x′, ctx) -> 0.0, likelihood_invariant = false,
-                    context = (;), traceable = false)
+                    logdet = (vb, x, x′, view) -> 0.0, likelihood_invariant = false,
+                    traceable = false)
 
 A [`NormalStep`](@ref) move that adds the step to the `index`-th latent coordinate of the
 parameter at path `shift`, and sets the parameter at path `block` to
-`compensate(vb, x, x′, ctx)`. Here `vb` is the value of the block at `x`, and `x′` is `x` with
+`compensate(vb, x, x′, view)`. Here `vb` is the value of the block at `x`, and `x′` is `x` with
 only the shift applied. `compensate` keeps fixed something the likelihood depends on, such as
 a product of parameters.
 
-  - `logdet(vb, x, x′, ctx)`: `log|det ∂x′/∂x|` of the whole move, given the complete
+  - `logdet(vb, x, x′, view)`: `log|det ∂x′/∂x|` of the whole move, given the complete
     proposal `x′`.
   - `likelihood_invariant`: see [`likelihood_invariant`](@ref).
-  - `context`: a `NamedTuple` of arrays added to `ctx`.
   - `traceable`: see [`traceable`](@ref). `compensate` and `logdet` must then read
-    `ctx.view` and the `context` arrays from `ctx`.
+    parameters through the `view` they are given.
 
 Throws if `shift` or `block` is not in `view`, or if the shifted coordinate lies in `block`.
 """
-struct CompensatedMove{B <: Tuple, C, L, X <: NamedTuple} <: AbstractMove
+struct CompensatedMove{B <: Tuple, C, L} <: AbstractMove
     name::String
     ishift::Int
     block::B
     compensate::C
     logdet::L
     likelihood_invariant::Bool
-    context::X
     traceable::Bool
 end
 
 function CompensatedMove(
         name::AbstractString, view::CoordinateView, shift::Tuple, block::Tuple, compensate;
-        index::Integer = 1, logdet = (vb, x, x′, ctx) -> 0.0, likelihood_invariant::Bool = false,
-        context::NamedTuple = (;), traceable::Bool = false
+        index::Integer = 1, logdet = (vb, x, x′, view) -> 0.0, likelihood_invariant::Bool = false,
+        traceable::Bool = false
     )
     rs = coords(view, shift)
     1 <= index <= length(rs) || throw(
@@ -321,21 +307,20 @@ function CompensatedMove(
     rb = coords(view, block)
     i = rs[index]
     i in rb && throw(ArgumentError("the shifted coordinate of $shift lies in the block $block"))
-    return CompensatedMove(String(name), i, block, compensate, logdet, likelihood_invariant, context, traceable)
+    return CompensatedMove(String(name), i, block, compensate, logdet, likelihood_invariant, traceable)
 end
 
 step_distribution(::CompensatedMove) = NormalStep()
 move_name(m::CompensatedMove) = m.name
 likelihood_invariant(m::CompensatedMove) = m.likelihood_invariant
-context_data(m::CompensatedMove, view) = m.context
 traceable(m::CompensatedMove) = m.traceable
 
-function propose(m::CompensatedMove, x, u, ctx)
+function propose(m::CompensatedMove, view::CoordinateView, x, u)
     x′ = _with_coordinate(x, m.ishift, _rget(x, m.ishift) + u)
-    t, rb = _locate_node(ctx.view.root, m.block, 0, m.block)
+    t, rb = _locate_node(view.root, m.block, 0, m.block)
     vb = _block_value(t, x[rb])
-    x′[rb] = _latent_vector(_block_latent_like(t, m.compensate(vb, x, x′, ctx), x′))
-    return x′, m.logdet(vb, x, x′, ctx)
+    x′[rb] = _latent_vector(_block_latent_like(t, m.compensate(vb, x, x′, view), x′))
+    return x′, m.logdet(vb, x, x′, view)
 end
 
 # --- checks -----------------------------------------------------------------------------
@@ -355,14 +340,14 @@ end
 # Throws unless the components of a componentwise move are independent at `x`: disjoint
 # coordinates, nothing changed outside them, and component `i` of `step` alone changing only
 # component `i`'s coordinates, as in the full step and with the same log-determinant.
-function _check_components(move::AbstractMove, x, step, ctx; rtol::Real = 1.0e-8)
+function _check_components(move::AbstractMove, view::CoordinateView, x, step; rtol::Real = 1.0e-8)
     name = move_name(move)
     cs = component_coords(move)
     length(cs) == length(step) ||
         error("move $name has $(length(cs)) components but a step of length $(length(step))")
     every = reduce(vcat, cs; init = Int[])
     allunique(every) || error("the components of move $name share latent coordinates")
-    x′, ld = propose(move, x, step, ctx)
+    x′, ld = propose(move, view, x, step)
     tol = rtol * (maximum(abs, x; init = 0.0) + 1)
     outside = setdiff(eachindex(x), every)
     maximum(abs, x′[outside] .- x[outside]; init = 0.0) <= tol ||
@@ -370,7 +355,7 @@ function _check_components(move::AbstractMove, x, step, ctx; rtol::Real = 1.0e-8
     for i in eachindex(cs)
         u = zero(step)
         u[i] = step[i]
-        xi, ldi = propose(move, x, u, ctx)
+        xi, ldi = propose(move, view, x, u)
         rest = setdiff(every, cs[i])
         (
             maximum(abs, xi[cs[i]] .- x′[cs[i]]; init = 0.0) <= tol &&
@@ -396,11 +381,11 @@ _logprior_latent(tbase, post, x) =
 
 # The coordinates changed by the first of up to 100 steps of `move` (from the points of `xs`
 # in turn) that changes its point, and the unit direction of the change.
-function _first_change(move, d, xs, ctx, rng, τ)
+function _first_change(move, view::CoordinateView, d, xs, rng, τ)
     for i in 1:100
         x = xs[mod1(i, length(xs))]
         step = _draw_step(d, rng, τ)
-        x′, _ = propose(move, x, step, ctx)
+        x′, _ = propose(move, view, x, step)
         changed = findall(x′ .!= x)
         isempty(changed) || return changed, normalize(x′ .- x)
     end
@@ -431,8 +416,8 @@ Two optional tests compare samples with two-sample Kolmogorov–Smirnov tests at
     runs. Each of `ngeweke` replicates draws parameters from the prior and data from the model
     ([`simulate_observation`](@ref)), then alternates `geweke_steps` move steps with new data.
     The results are compared with fresh draws of parameters and data, also along the move's
-    direction and on the log-likelihood. Arrays in the move context are not rebuilt for the
-    new data.
+    direction and on the log-likelihood. Data stored in the move is not rebuilt for the new
+    data.
 
 Returns the largest reversal error, log-determinant error and log-likelihood change; the KS
 statistics `ks` and `geweke` with their critical values; and `geweke_accept`, the acceptance
@@ -447,7 +432,6 @@ function check_move(
         geweke_steps::Integer = 10
     )
     view = CoordinateView(post, space)
-    ctx = move_context(view, (move,))
     d = _step_distribution(move)
     name = move_name(move)
     tbase = view.tbase
@@ -455,11 +439,11 @@ function check_move(
     xs = [inverse(tbase, θ) for θ in θs]
     for x in xs
         step = _draw_step(d, rng, τ)
-        x′, ld = propose(move, x, step, ctx)
-        x″, ld′ = propose(move, x′, _reverse_step(d, step), ctx)
+        x′, ld = propose(move, view, x, step)
+        x″, ld′ = propose(move, view, x′, _reverse_step(d, step))
         e = maximum(abs, x″ .- x) / (maximum(abs, x) + 1)
         rev = max(rev, e)
-        d isa ComponentwiseNormalStep && _check_components(move, x, step, ctx; rtol)
+        d isa ComponentwiseNormalStep && _check_components(move, view, x, step; rtol)
         ld, ld′ = sum(ld), sum(ld′)
         (e <= rtol && isapprox(ld′, -ld; atol = logdet_atol)) || error(
             "move $name is not reversed by its reverse step at step $step: |Δx| = $e, " *
@@ -472,7 +456,7 @@ function check_move(
             xp, xm = copy(x), copy(x)
             xp[j] += h
             xm[j] -= h
-            J[:, c] = (propose(move, xp, step, ctx)[1][T] .- propose(move, xm, step, ctx)[1][T]) ./ (2h)
+            J[:, c] = (propose(move, view, xp, step)[1][T] .- propose(move, view, xm, step)[1][T]) ./ (2h)
         end
         ldfd = logabsdet(J)[1]
         lderr = max(lderr, abs(ldfd - ld))
@@ -481,10 +465,10 @@ function check_move(
                 "$(length(T)) changed coordinates gives $ldfd"
         )
         likelihood_invariant(move) &&
-            (dll = max(dll, _check_invariance(move, ctx, x; step, rtol)))
+            (dll = max(dll, _check_invariance(move, view, x; step, rtol)))
     end
     if nprior > 0 || ngeweke > 0
-        changed, direction = _first_change(move, d, xs, ctx, rng, τ)
+        changed, direction = _first_change(move, view, d, xs, rng, τ)
     end
     ks, crit = Float64[], NaN
     if nprior > 0
@@ -495,7 +479,7 @@ function check_move(
             x = draw()
             ℓ = _logprior_latent(tbase, post, x)
             for _ in 1:nsteps
-                x′, ld = propose(move, x, _draw_step(d, rng, τ), ctx)
+                x′, ld = propose(move, view, x, _draw_step(d, rng, τ))
                 ℓ′ = _logprior_latent(tbase, post, x′)
                 if log(rand(rng)) < ℓ′ - ℓ + sum(ld)
                     x, ℓ = x′, ℓ′

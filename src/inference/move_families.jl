@@ -297,7 +297,7 @@ end
 step_distribution(::_FamilyMember) = NormalStep()
 move_name(m::_FamilyMember) = member_name(m.family, m.k)
 likelihood_invariant(m::_FamilyMember) = likelihood_invariant(m.family)
-propose(m::_FamilyMember, x, u, ctx) = propose(m.family, m.k, x, u)
+propose(m::_FamilyMember, ::CoordinateView, x, u) = propose(m.family, m.k, x, u)
 
 _members(fam::AbstractMoveFamily) = [_FamilyMember(fam, k) for k in 1:_checked_nmembers(fam)]
 

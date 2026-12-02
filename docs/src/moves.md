@@ -19,7 +19,7 @@ A move acts on the base latent point `x` of the posterior, in one of two spaces:
   - the standard normal space of [`transport_to`](@ref)`(post, StdNormal())`.
 
 Given `x`, a move draws a step from its step distribution and proposes a point
-`x′ = propose(move, x, step, ctx)`. The proposal is accepted with probability `min(1, α)`,
+`x′ = propose(move, view, x, step)`. The proposal is accepted with probability `min(1, α)`,
 
 ```math
 \log \alpha = \ell(x') - \ell(x) + \log\left|\det \frac{\partial x'}{\partial x}\right|,
@@ -157,7 +157,7 @@ state.
 
 With a device position, moves that are [`traceable`](@ref) propose inside one compiled
 Reactant program per call, and the position stays on the device. Other moves propose on
-the host from a copy of the position, with `ctx.view` over the host posterior the `MoveSet`
+the host from a copy of the position, with a view over the host posterior the `MoveSet`
 was built from rather than the device posterior; their log density is evaluated on the
 device.
 
@@ -185,7 +185,7 @@ a move without one, a vector for a componentwise move), `rounds`, the `proposed`
 
 A move is a subtype of [`AbstractMove`](@ref) that implements three methods:
 
-  - [`propose`](@ref)`(move, x, step, ctx)`: the proposal from the latent point `x`;
+  - [`propose`](@ref)`(move, view, x, step)`: the proposal from the latent point `x`;
   - [`step_distribution`](@ref)`(move)`: one of the three step distributions below;
   - [`move_name`](@ref)`(move)`: a name for logs and statistics, unique within a `MoveSet`.
 
@@ -207,15 +207,14 @@ coordinates each component changes. These sets must be disjoint, and component `
 proposal must depend only on `uᵢ` and the coordinates of component `i`, so that each component
 is accepted on its own. A componentwise move must be likelihood invariant.
 
-The argument `ctx` is a `NamedTuple`. `ctx.view` is a [`CoordinateView`](@ref) over the
-posterior being sampled; use it to read and write parameters by path:
+The argument `view` is a [`CoordinateView`](@ref) over the posterior being sampled; use it
+to read and write parameters by path:
 
-  - [`coords`](@ref)`(ctx.view, path)`: the latent coordinates of a parameter;
-  - [`value`](@ref)`(ctx.view, x, path)`: its value at `x`;
-  - [`latent`](@ref)`(ctx.view, path, v)`: the latent coordinates that give it the value `v`.
+  - [`coords`](@ref)`(view, path)`: the latent coordinates of a parameter;
+  - [`value`](@ref)`(view, x, path)`: its value at `x`;
+  - [`latent`](@ref)`(view, path, v)`: the latent coordinates that give it the value `v`.
 
-The remaining entries of `ctx` are the arrays returned by the moves'
-[`context_data`](@ref).
+Any other data a move needs is stored in its fields.
 
 Optional methods:
 
@@ -225,12 +224,8 @@ Optional methods:
     acceptances of `step` are counted in `bystep`.
   - [`component_label`](@ref)`(move, i)` (default `i`): the label of component `i` of a
     componentwise move.
-  - [`context_data`](@ref)`(move, view)` (default empty): arrays the move reads from `ctx`.
-    [`update_context!`](@ref) overwrites them in place, including the copies used by a
-    compiled device program.
   - [`traceable`](@ref)`(move)` (default `false`): declares that `propose` compiles with
-    Reactant. A traceable move has a `NormalStep` and reads every array it needs
-    from `ctx` instead of capturing host objects.
+    Reactant. A traceable move has a `NormalStep`.
 
 ### A compensated move
 
@@ -242,17 +237,17 @@ Suppose the sky model depends on two parameters `a` and `b` only through their p
 view = CoordinateView(post, sp)
 ab = CompensatedMove(
     "a_b", view, (:sky, :a), (:sky, :b),
-    (vb, x, x′, ctx) -> vb * Comrade.value(ctx.view, x, (:sky, :a)) /
-        Comrade.value(ctx.view, x′, (:sky, :a));
+    (vb, x, x′, cv) -> vb * Comrade.value(cv, x, (:sky, :a)) /
+        Comrade.value(cv, x′, (:sky, :a));
     likelihood_invariant = true,
 )
 ```
 
-The function `compensate(vb, x, x′, ctx)` receives the value `vb` of the block at `x`, and
+The function `compensate(vb, x, x′, cv)` receives the value `vb` of the block at `x`, and
 `x′`, which is `x` with only the shift applied. It returns the new value of the block. With
 log-normal priors on `a` and `b`, the latent coordinate of each is an affine function of its
 logarithm in both spaces, so the latent map is a translation and the default
-`logdet = 0` is correct. Otherwise pass `logdet = (vb, x, x′, ctx) -> ...`, which receives
+`logdet = 0` is correct. Otherwise pass `logdet = (vb, x, x′, cv) -> ...`, which receives
 the complete proposal `x′`.
 
 ### A custom move
@@ -270,10 +265,10 @@ Comrade.step_distribution(::PhaseWrap) = SymmetricDiscreteStep(rng -> rand(rng, 
 Comrade.move_name(::PhaseWrap) = "phase_wrap"
 Comrade.likelihood_invariant(::PhaseWrap) = true
 
-function Comrade.propose(m::PhaseWrap, x, s, ctx)
+function Comrade.propose(m::PhaseWrap, cv::CoordinateView, x, s)
     x′ = copy(x)
-    φ = Comrade.value(ctx.view, x, m.path)
-    x′[Comrade.coords(ctx.view, m.path)] = Comrade.latent(ctx.view, m.path, φ + 2π * s)
+    φ = Comrade.value(cv, x, m.path)
+    x′[Comrade.coords(cv, m.path)] = Comrade.latent(cv, m.path, φ + 2π * s)
     return x′, 0.0
 end
 

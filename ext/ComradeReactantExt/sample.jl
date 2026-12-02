@@ -225,28 +225,26 @@ function Comrade._compile_moves(ms::Comrade.MoveSet, tpost, position::Reactant.A
                 "`mh_steps`, not a MoveSet"
         )
     )
-    data = map(v -> v isa AbstractArray ? Reactant.to_rarray(v) : v, Base.structdiff(ms.ctx, NamedTuple{(:view,)}))
-    ctx = Comrade._bind_context(data, tpost)
+    view = Comrade.CoordinateView(tpost)
     zd = Reactant.to_rarray(collect(Float64, vec(Array(position))))
     ld = Reactant.Compiler.compile((tb, x) -> logdensityof(tb, x), (tpost, zd))
     # Distinct arguments: compiling with one array in both places traces them as one input.
-    sp = Comrade.space(ctx.view)
+    sp = Comrade.space(view)
     pd = Reactant.Compiler.compile((tb, x, x′) -> Comrade._prior_delta(sp, tb, x, x′), (tpost, zd, copy(zd)))
     tj = Comrade._traced_moves(ms)
-    fused = isempty(tj) ? nothing : _compile_fused(ms, tj, ctx, zd)
-    return (; data, ld, pd, fused)
+    fused = isempty(tj) ? nothing : _compile_fused(ms, tj, tpost, zd)
+    return (; ld, pd, fused)
 end
 
 function Comrade._move_kernels(ms::Comrade.MoveSet, c, tpost, position::Reactant.AbstractConcreteArray)
-    ctx = Comrade._bind_context(c.data, tpost)
-    host_propose = (j, xh, step) -> Comrade.propose(ms.moves[j], xh, step, ms.ctx)
+    host_propose = (j, xh, step) -> Comrade.propose(ms.moves[j], ms.view, xh, step)
     function propose(j, x, step)
         x′, r = host_propose(j, Array(x), step)
         return Reactant.to_rarray(x′), r
     end
     function run_fused(x, ℓ, order, steps, logu)
         x, ℓd, logα, accepted = c.fused(
-            ctx, x, Reactant.ConcreteRNumber(ℓ), Reactant.to_rarray(order),
+            tpost, x, Reactant.ConcreteRNumber(ℓ), Reactant.to_rarray(order),
             Reactant.to_rarray(steps), Reactant.to_rarray(logu)
         )
         return x, Float64(ℓd), Array(logα), Array(accepted) .> 0
@@ -257,7 +255,7 @@ function Comrade._move_kernels(ms::Comrade.MoveSet, c, tpost, position::Reactant
         prior_delta = (x, x′) -> Float64(c.pd(tpost, x, x′)),
         propose,
         host_propose,
-        context = ctx,
+        view = ms.view,
         fused = run_fused,
         download = Array,
         upload = (xh, x) -> Reactant.to_rarray(xh),
@@ -267,7 +265,7 @@ end
 
 # The move flags and step count are runtime arguments: as constants, the compiler unrolls the
 # step loop with one copy of the log density per step.
-function _compile_fused(ms, tj, ctx, zd)
+function _compile_fused(ms, tj, tpost, zd)
     moves = Tuple(ms.moves[tj])
     free = Reactant.to_rarray(Float64.(ms.free[tj]))
     n = sum(ms.rounds[tj])
@@ -275,33 +273,33 @@ function _compile_fused(ms, tj, ctx, zd)
     order = Reactant.to_rarray(ones(Int, n))
     v = Reactant.to_rarray(zeros(n))
     fused = Reactant.Compiler.compile(
-        (c, x, ℓ, order, steps, logu, free, nsteps) ->
-        _fused_steps(c, moves, free, nsteps, x, ℓ, order, steps, logu),
-        (ctx, zd, Reactant.ConcreteRNumber(0.0), order, v, copy(v), free, nsteps)
+        (tp, x, ℓ, order, steps, logu, free, nsteps) ->
+        _fused_steps(Comrade.CoordinateView(tp), moves, free, nsteps, x, ℓ, order, steps, logu),
+        (tpost, zd, Reactant.ConcreteRNumber(0.0), order, v, copy(v), free, nsteps)
     )
-    return (c, x, ℓ, order, steps, logu) -> fused(c, x, ℓ, order, steps, logu, free, nsteps)
+    return (tp, x, ℓ, order, steps, logu) -> fused(tp, x, ℓ, order, steps, logu, free, nsteps)
 end
 
 # The traceable moves' steps of one call as a traced loop: step `s` is `steps[s]` of
 # `moves[order[s]]`, accepted when `logu[s] < log α` (so a NaN rejects). A move with
 # `free[c] > 0` is accepted from the prior alone. Returns the final point, its log density,
 # and each step's `log α` and acceptance (1 or 0).
-function _fused_steps(ctx, moves, free, nsteps, x, ℓ, order, steps, logu)
+function _fused_steps(view, moves, free, nsteps, x, ℓ, order, steps, logu)
     logα = zero(steps)
     accepted = zero(steps)
     @trace track_numbers = false for s in 1:nsteps
-        x, ℓ, logα, accepted = _fused_step(ctx, moves, free, s, x, ℓ, order, steps, logu, logα, accepted)
+        x, ℓ, logα, accepted = _fused_step(view, moves, free, s, x, ℓ, order, steps, logu, logα, accepted)
     end
     return x, ℓ, logα, accepted
 end
 
-function _fused_step(ctx, moves, free, s, x, ℓ, order, steps, logu, logα, accepted)
+function _fused_step(view, moves, free, s, x, ℓ, order, steps, logu, logα, accepted)
     c = Comrade._rget(order, s)
-    x′, logdet = _propose_at(moves, c, x, Comrade._rget(steps, s), ctx)
+    x′, logdet = _propose_at(moves, c, x, Comrade._rget(steps, s), view)
     @trace track_numbers = false if Comrade._rget(free, c) > 0
-        ℓ′ = ℓ + Comrade._prior_delta(Comrade.space(ctx.view), ctx.view.tbase, x, x′)
+        ℓ′ = ℓ + Comrade._prior_delta(Comrade.space(view), view.tbase, x, x′)
     else
-        ℓ′ = logdensityof(ctx.view.tbase, x′)
+        ℓ′ = logdensityof(view.tbase, x′)
     end
     a = ℓ′ - ℓ + logdet
     accept = Comrade._rget(logu, s) < a
@@ -314,18 +312,18 @@ end
 
 # The proposal of `moves[c]` and its log-determinant: one traced branch per move, in sequence
 # rather than nested, so tracing depth does not grow with the number of moves.
-function _propose_at(moves, c, x, u, ctx)
+function _propose_at(moves, c, x, u, view)
     x′ = x
     r = Reactant.promote_to(Reactant.TracedRNumber{Float64}, 0.0)
     for k in eachindex(moves)
-        x′, r = _propose_if(moves[k], c == k, x, u, ctx, x′, r)
+        x′, r = _propose_if(moves[k], c == k, x, u, view, x′, r)
     end
     return x′, r
 end
 
-function _propose_if(m, hit, x, u, ctx, x′, r)
+function _propose_if(m, hit, x, u, view, x′, r)
     @trace track_numbers = false if hit
-        y, l = _uniform_propose(m, x, u, ctx)
+        y, l = _uniform_propose(m, x, u, view)
     else
         y, l = x′, r
     end
@@ -333,8 +331,8 @@ function _propose_if(m, hit, x, u, ctx, x′, r)
 end
 
 # Every branch of a traced `if` must return the same types.
-function _uniform_propose(m, x, u, ctx)
-    x′, r = Comrade.propose(m, x, u, ctx)
+function _uniform_propose(m, x, u, view)
+    x′, r = Comrade.propose(m, view, x, u)
     return Reactant.promote_to(x, x′), Reactant.promote_to(Reactant.TracedRNumber{Float64}, r)
 end
 

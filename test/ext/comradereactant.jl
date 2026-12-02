@@ -220,7 +220,7 @@ end
 
     # MoveSet between NUTS chunks on a device position proposes every round
     rwmove = CompensatedMove(
-        "f1_rw", CoordinateView(post_cpu, sp), (:sky, :f1), (:sky, :f2), (v, x, x′, ctx) -> v
+        "f1_rw", CoordinateView(post_cpu, sp), (:sky, :f1), (:sky, :f2), (v, x, x′, cv) -> v
     )
     ms = MoveSet(post_cpu, (rwmove,); space = sp, rounds = 4)
     mdir = mktempdir()
@@ -237,16 +237,11 @@ end
     # Traceable (compiled) and host moves on a device position match the host kernels
     # for the same random numbers.
     mview = CoordinateView(post_cpu, sp)
-    scaled(v, x, x′, ctx) = v * sum(ctx.c)
-    devmove = CompensatedMove(
-        "f1_dev", mview, (:sky, :f1), (:sky, :f2), scaled;
-        context = (; c = [1.0]), traceable = true
-    )
-    devmove2 = CompensatedMove(
-        "τ1_dev", mview, (:sky, :τ1), (:sky, :f2), scaled;
-        context = (; c = [1.0]), traceable = true
-    )
-    hostmove = CompensatedMove("ξ1_host", mview, (:sky, :ξ1), (:sky, :f2), scaled; context = (; c = [1.0]))
+    c = [1.0]
+    scaled(v, x, x′, cv) = v * sum(c)
+    devmove = CompensatedMove("f1_dev", mview, (:sky, :f1), (:sky, :f2), scaled; traceable = true)
+    devmove2 = CompensatedMove("τ1_dev", mview, (:sky, :τ1), (:sky, :f2), scaled; traceable = true)
+    hostmove = CompensatedMove("ξ1_host", mview, (:sky, :ξ1), (:sky, :f2), scaled)
     @test Comrade.traceable(devmove) && !Comrade.traceable(hostmove)
     dmoves, drounds = (devmove, devmove2, hostmove), [6, 3, 4]
     thost = Comrade.transport_to(post_cpu, sp)
@@ -264,25 +259,11 @@ end
     @test [m.τ for m in move_summary(msd)] ≈ [m.τ for m in move_summary(msh)]
     @test sh.position != xstart
 
-    # `update_context!` reaches the compiled program without recompiling. The host context
-    # shares the moves' arrays, so a MoveSet built from the same moves sees the update.
-    k0 = msd.compiled[]
-    Comrade.update_context!(msd, :c, [2.0])
-    msh2 = MoveSet(post_cpu, dmoves; space = sp, rounds = drounds)
-    @test only(msh2.ctx.c) == 2.0
-    msd.stats .= [Comrade._MoveStats(d, τ, t) for (d, τ, t) in zip(msd.dists, msd.initial_scale, msd.target_accept)]
-    sh2 = msh2(_DeviceMovesState(copy(xstart)), thost, warm, Random.Xoshiro(33))
-    sd2 = msd(_DeviceMovesState(Reactant.to_rarray(xstart)), tdev, warm, Random.Xoshiro(33))
-    @test Array(sd2.position) ≈ sh2.position rtol = 1.0e-9
-    @test msd.compiled[] === k0
-    @test_throws DimensionMismatch Comrade.update_context!(msd, :c, [1.0, 2.0])
-    @test_throws "has no entry nope" Comrade.update_context!(msd, :nope, [1.0])
-
     # Likelihood-invariant moves skip the likelihood on device and host; `u` and `w` do
     # not enter the sky.
     post_u = VLBIPosterior(SkyModel(test_model, merge(gprior, (u = VLBIGaussian(0.0, 1.0), w = VLBIGaussian(0.0, 1.0))), g), vis; admode = nothing)
     uview = CoordinateView(post_u, sp)
-    keep(v, x, x′, ctx) = v
+    keep(v, x, x′, cv) = v
     umove = CompensatedMove("u_dev", uview, (:sky, :u), (:sky, :f2), keep; likelihood_invariant = true, traceable = true)
     wmove = CompensatedMove("w_host", uview, (:sky, :w), (:sky, :f2), keep; likelihood_invariant = true)
     tdev_u = Comrade.transport_to(Comrade.prepare_device(post_u, ReactantEx()), sp)

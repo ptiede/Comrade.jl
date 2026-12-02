@@ -70,10 +70,9 @@ end
 # transform, which fails for a wrapped chain.
 function _check_real_line(m::PhaseSheetMove, view::CoordinateView)
     x = zeros(dimension(view.tbase))
-    ctx = move_context(view, (m,))
     for (p, (k, s, I, free)) in pairs(m.points)
         path = m.paths[k]
-        x′, _ = propose(m, x, (p, first(free), 1), ctx)
+        x′, _ = propose(m, view, x, (p, first(free), 1))
         shifted = copy(parent(_chain_params(value(view, x, path))))
         shifted[_shift_span(m.fixed[k], I, first(free))] .+= 2π
         back = parent(_chain_params(value(view, x′, path)))
@@ -104,14 +103,14 @@ function _shift_span(fx, I, j)
     return I[j:(isnothing(e) ? lastindex(I) : e - 1)]
 end
 
-function propose(m::PhaseSheetMove, x, (p, j, s), ctx)
+function propose(m::PhaseSheetMove, view::CoordinateView, x, (p, j, s))
     k, _, I, _ = m.points[p]
     path = m.paths[k]
-    v = value(ctx.view, x, path)
+    v = value(view, x, path)
     pa = deepcopy(_chain_params(v))
     parent(pa)[_shift_span(m.fixed[k], I, j)] .+= s * 2π
     x′ = copy(x)
-    x′[coords(ctx.view, path)] = latent(ctx.view, path, _with_chain_params(v, pa))
+    x′[coords(view, path)] = latent(view, path, _with_chain_params(v, pa))
     return x′, zero(eltype(x))
 end
 
@@ -130,8 +129,8 @@ function flux_gain_move(
         view::CoordinateView; flux::Tuple, gains::Tuple, power::Real = 2
     )
     power > 0 || throw(ArgumentError("power must be positive, got $power"))
-    compensate = function (vg, x, x′, ctx)
-        c = log(value(ctx.view, x′, flux) / value(ctx.view, x, flux)) / power
+    compensate = function (vg, x, x′, v)
+        c = log(value(v, x′, flux) / value(v, x, flux)) / power
         pa = deepcopy(_chain_params(vg))
         parent(pa) .-= c
         return _with_chain_params(vg, pa)
@@ -167,12 +166,12 @@ component_label(m::ChainHyperMove, i) = m.sites[i]
 
 _site_chain_logpdf(specs, g, hp) = sum(spec -> chain_term(spec, g, hp), specs; init = zero(eltype(g)))
 
-function propose(m::ChainHyperMove, x, u::AbstractVector, ctx)
-    v = value(ctx.view, x, m.path)
+function propose(m::ChainHyperMove, view::CoordinateView, x, u::AbstractVector)
+    v = value(view, x, m.path)
     x′ = copy(x)
     x′[m.hcoords] .+= u
-    h′ = value(ctx.view, x′, m.path).hyperparams
-    x′[coords(ctx.view, m.path)] = latent(ctx.view, m.path, (params = v.params, hyperparams = h′))
+    h′ = value(view, x′, m.path).hyperparams
+    x′[coords(view, m.path)] = latent(view, m.path, (params = v.params, hyperparams = h′))
     g = parent(v.params)
     logdet = map(eachindex(m.sites)) do i
         z, z′ = x[m.innovations[i]], x′[m.innovations[i]]

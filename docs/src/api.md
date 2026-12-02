@@ -229,10 +229,7 @@ Comrade.move_name
 Comrade.nmembers
 Comrade.member_name
 Comrade.likelihood_invariant
-Comrade.context_data
 Comrade.traceable
-Comrade.move_context
-Comrade.update_context!
 Comrade.step_label
 Comrade.component_coords
 Comrade.component_label

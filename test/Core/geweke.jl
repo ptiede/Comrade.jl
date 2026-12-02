@@ -12,8 +12,8 @@ Comrade.step_distribution(w::_FlippedLogdet) = Comrade.step_distribution(w.move)
 Comrade.move_name(w::_FlippedLogdet) = "flipped_" * Comrade.move_name(w.move)
 Comrade.likelihood_invariant(w::_FlippedLogdet) = Comrade.likelihood_invariant(w.move)
 Comrade.component_coords(w::_FlippedLogdet) = Comrade.component_coords(w.move)
-function Comrade.propose(w::_FlippedLogdet, x, step, ctx)
-    x′, ld = Comrade.propose(w.move, x, step, ctx)
+function Comrade.propose(w::_FlippedLogdet, cv::CoordinateView, x, step)
+    x′, ld = Comrade.propose(w.move, cv, x, step)
     return x′, -ld
 end
 
@@ -25,7 +25,7 @@ end
 Comrade.step_distribution(w::_Drift) = Comrade.step_distribution(w.move)
 Comrade.move_name(w::_Drift) = "drift_" * Comrade.move_name(w.move)
 Comrade.likelihood_invariant(w::_Drift) = Comrade.likelihood_invariant(w.move)
-Comrade.propose(w::_Drift, x, u, ctx) = Comrade.propose(w.move, x, u + w.δ, ctx)
+Comrade.propose(w::_Drift, cv::CoordinateView, x, u) = Comrade.propose(w.move, cv, x, u + w.δ)
 
 # A wide phase chain, so that its 2π sheet moves are accepted often enough to test.
 @instrument function _geweke_instrument()
@@ -74,10 +74,10 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         view = CoordinateView(post, space)
         ab = CompensatedMove(
             "a_b", view, (:sky, :a), (:sky, :b),
-            (vb, x, x′, ctx) -> vb * Comrade.value(ctx.view, x, (:sky, :a)) / Comrade.value(ctx.view, x′, (:sky, :a));
+            (vb, x, x′, cv) -> vb * Comrade.value(cv, x, (:sky, :a)) / Comrade.value(cv, x′, (:sky, :a));
             likelihood_invariant = true
         )
-        rw(traceable) = CompensatedMove("a_rw", view, (:sky, :a), (:sky, :b), (vb, x, x′, ctx) -> vb; traceable)
+        rw(traceable) = CompensatedMove("a_rw", view, (:sky, :a), (:sky, :b), (vb, x, x′, cv) -> vb; traceable)
         @test _passes(check_move(ab, post, θs; space, rng, τ = 0.3, kw...))
         @test _passes(check_move(rw(false), post, θs; space, rng, kw...))
         @test _passes(check_move(rw(true), post, θs; space, rng, kw...))
@@ -140,10 +140,9 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
     rview = CoordinateView(rpost, sp)
     rθs = [prior_sample(rng, rpost) for _ in 1:2]
     @testset "SEFD-referenced chain: $(Comrade.move_name(m))" for m in chain_hyper_moves(rview, (:instrument, :gp))
-        ctx = Comrade.move_context(rview, (m,))
         for _ in 1:20
             x = Comrade.inverse(rview.tbase, prior_sample(rng, rpost))
-            @test isnothing(Comrade._check_components(m, x, 0.5 .* randn(rng, length(m.sites)), ctx))
+            @test isnothing(Comrade._check_components(m, rview, x, 0.5 .* randn(rng, length(m.sites))))
         end
         @test _passes(check_move(m, rpost, rθs; space = sp, rng, τ = 0.5, kw...))
     end
@@ -155,7 +154,7 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         @test_throws "does not leave the posterior invariant" check_move(
             _Drift(fgs, 0.025), post, θs; space = sp, rng, τ = 0.05, rtol = Inf, kw...
         )
-        liar = CompensatedMove("liar", vs, (:sky, :f1), (:instrument, :lg), (vb, x, x′, ctx) -> vb; likelihood_invariant = true)
+        liar = CompensatedMove("liar", vs, (:sky, :f1), (:instrument, :lg), (vb, x, x′, cv) -> vb; likelihood_invariant = true)
         @test_throws "changed the likelihood" check_move(liar, post, θs; space = sp, rng, rtol = Inf, kw...)
     end
 end

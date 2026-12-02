@@ -84,10 +84,10 @@ The `between_chunks` hook of [`ReactantNUTS`](@ref): moves `state.position`, rea
 The manual page "Writing and using moves" describes how proposals are accepted and run on
 the device.
 """
-struct MoveSet{M <: Tuple, D <: Tuple, C}
+struct MoveSet{M <: Tuple, D <: Tuple, V <: CoordinateView}
     moves::M
     dists::D
-    ctx::C
+    view::V
     rounds::Vector{Int}
     initial_scale::Vector{Float64}
     target_accept::Vector{Float64}
@@ -138,7 +138,6 @@ function MoveSet(
         return Float64(τ0[j])
     end
     view = CoordinateView(post, space)
-    ctx = move_context(view, moves)
     free = [likelihood_invariant(m) for m in moves]
     for j in 1:n
         (dists[j] isa ComponentwiseNormalStep && !free[j]) && throw(
@@ -155,17 +154,17 @@ function MoveSet(
             if dists[j] isa _FamilyStep
                 free[j] || continue
                 for m in _members(moves[j])
-                    _check_invariance(m, ctx, x0; step = scales[j] * randn(rng))
+                    _check_invariance(m, view, x0; step = scales[j] * randn(rng))
                 end
                 continue
             end
             step = _draw_step(dists[j], rng, scales[j])
-            likelihood_invariant(moves[j]) && _check_invariance(moves[j], ctx, x0; step)
-            dists[j] isa ComponentwiseNormalStep && _check_components(moves[j], x0, step, ctx)
+            likelihood_invariant(moves[j]) && _check_invariance(moves[j], view, x0; step)
+            dists[j] isa ComponentwiseNormalStep && _check_components(moves[j], view, x0, step)
         end
     end
     return MoveSet(
-        moves, dists, ctx, Int.(r), scales, Float64.(ta),
+        moves, dists, view, Int.(r), scales, Float64.(ta),
         [_MoveStats(dists[j], scales[j], ta[j]) for j in 1:n], free,
         isnothing(output) ? nothing : String(output), Ref{Any}(nothing), Ref(0.0), _MoveTally(n)
     )
@@ -195,12 +194,12 @@ end
 # The change in the log-likelihood when `move` proposes from `x` with `step` (by default drawn
 # from `rng` at scale 0.1); throws if it exceeds `rtol` relative to the log-likelihood.
 function _check_invariance(
-        move::AbstractMove, ctx, x;
+        move::AbstractMove, view::CoordinateView, x;
         rng::AbstractRNG = Random.default_rng(), step = _draw_step(_step_distribution(move), rng, 0.1),
         rtol::Real = 1.0e-8
     )
-    tb = ctx.view.tbase
-    x′, _ = propose(move, x, step, ctx)
+    tb = view.tbase
+    x′, _ = propose(move, view, x, step)
     l0 = loglikelihood(tb.lpost, transform(tb, x))
     l1 = loglikelihood(tb.lpost, transform(tb, x′))
     abs(l1 - l0) <= rtol * (abs(l0) + 1) || error(
@@ -210,28 +209,24 @@ function _check_invariance(
     return abs(l1 - l0)
 end
 
-# The move context with its view over `tpost` and the arrays `data`.
-_bind_context(data, tpost) = merge((; view = CoordinateView(tpost, PT.transport_node(tpost.transform))), data)
-
-# What a `MoveSet` keeps between calls for positions like `position`: the moves' context
-# arrays, and for a device position (Reactant extension) their device copies and the compiled
-# programs.
-_compile_moves(ms::MoveSet, tpost, position) = (; data = Base.structdiff(ms.ctx, NamedTuple{(:view,)}))
+# What a `MoveSet` keeps between calls for positions like `position`: nothing on the host, and
+# the compiled programs for a device position (Reactant extension).
+_compile_moves(ms::MoveSet, tpost, position) = (;)
 
 # The operations a `MoveSet` call runs through, around `tpost` and the cached `c`, for a host
 # position; the Reactant extension defines the same set for a device position.
 # `fused(x, ℓ, order, steps, logu)` runs the traceable moves' steps of one call and returns
 # `(x, ℓ, logα, accepted)`.
 function _move_kernels(ms::MoveSet, c, tpost, position)
-    ctx = _bind_context(c.data, tpost)
-    host_propose = (j, x, step) -> propose(ms.moves[j], x, step, ctx)
+    view = CoordinateView(tpost)
+    host_propose = (j, x, step) -> propose(ms.moves[j], view, x, step)
     k = (;
         load = p -> collect(Float64, vec(Array(p))),
         logdensity = Base.Fix1(logdensityof, tpost),
-        prior_delta = (x, x′) -> _prior_delta(space(ctx.view), ctx.view.tbase, x, x′),
+        prior_delta = (x, x′) -> _prior_delta(space(view), view.tbase, x, x′),
         propose = host_propose,
         host_propose,
-        context = ctx,
+        view,
         download = copy,
         upload = (xh, x) -> xh,
         store = _position_like,
@@ -271,27 +266,6 @@ function _kernels_for(ms::MoveSet, tpost, position)
     return _move_kernels(ms, c.compiled, tpost, position)
 end
 
-"""
-    update_context!(ms::MoveSet, key::Symbol, value) -> MoveSet
-
-Copy `value` into the move-context array `key` of `ms` (same size). The moves read the new
-value from the next call on; a compiled device program is updated without recompiling.
-"""
-function update_context!(ms::MoveSet, key::Symbol, value)
-    haskey(ms.ctx, key) || throw(ArgumentError("the move context has no entry $key"))
-    dest = getproperty(ms.ctx, key)
-    dest isa AbstractArray || throw(ArgumentError("the move-context entry $key is not an array"))
-    size(dest) == size(value) ||
-        throw(DimensionMismatch("$key has size $(size(dest)), the new value $(size(value))"))
-    copyto!(dest, value)
-    c = ms.compiled[]
-    if !isnothing(c)
-        dev = getproperty(c.compiled.data, key)
-        dev === dest || copyto!(dev, dest)
-    end
-    return ms
-end
-
 _count!(c, accepted) = (c[1] += 1; c[2] += accepted; c)
 
 # One round of the componentwise move `j` on the host: a step for every component, each
@@ -303,7 +277,7 @@ function _componentwise_round(ms::MoveSet, j, k, x, ℓ, phase, rng)
     xh = k.download(x)
     x′, logdet = k.host_propose(j, xh, _draw_step(ms.dists[j], rng, _step_scale(ms.dists[j], st)))
     cs = component_coords(m)
-    view = ms.ctx.view
+    view = ms.view
     logα = zeros(length(cs))
     accepted = falses(length(cs))
     for (i, c) in pairs(cs)
@@ -353,7 +327,7 @@ function (ms::MoveSet)(
         position, tpost, phase::Symbol, rng::AbstractRNG;
         step = nothing, total = nothing, report::Bool = true
     )
-    want = space(ms.ctx.view)
+    want = space(ms.view)
     have = _node_space(PT.transport_node(tpost.transform))
     typeof(have) == typeof(want) || throw(
         ArgumentError(
@@ -526,7 +500,7 @@ _step_scale(d, st) = nothing
 # projections onto the vectors `dirs` and the log-likelihood, and the acceptance rate of
 # each move; an error if a statistic exceeds the critical value.
 function _check_geweke(ms::MoveSet, idx, dirs, n, steps, ks_alpha, rng)
-    tbase = ms.ctx.view.tbase
+    tbase = ms.view.tbase
     post = tbase.lpost
     isnothing(post.dataimg) || throw(
         ArgumentError("the joint-distribution test cannot simulate the image data of the posterior")
@@ -581,7 +555,7 @@ function check_moveset(
         rng::AbstractRNG = Random.default_rng(), ncoords::Integer = 5, ks_alpha::Real = 1.0e-3
     )
     ngeweke > 0 || throw(ArgumentError("ngeweke must be positive, got $ngeweke"))
-    view = ms.ctx.view
+    view = ms.view
     post = view.tbase.lpost
     run = MoveSet(
         post, ms.moves; space = space(view), rounds = ms.rounds,
@@ -593,7 +567,7 @@ function check_moveset(
     xs = prior_sample(rng, view.tbase, 10)
     singles = reduce(vcat, [_single_moves(ms.moves[j], ms.dists[j], ms.stats[j]) for j in eachindex(ms.moves)])
     moved = map(singles) do (m, d, τ)
-        changed, direction = _first_change(m, d, xs, ms.ctx, rng, τ)
+        changed, direction = _first_change(m, ms.view, d, xs, rng, τ)
         return _spread(changed, ncoords), direction
     end
     idx = sort!(unique(reduce(vcat, first.(moved))))

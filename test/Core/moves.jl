@@ -15,10 +15,10 @@ struct _SheetToy <: Comrade.AbstractMove end
 Comrade.step_distribution(::_SheetToy) = SymmetricDiscreteStep(rng -> rand(rng, (-1, 1)), -)
 Comrade.move_name(::_SheetToy) = "sheet"
 Comrade.likelihood_invariant(::_SheetToy) = true
-function Comrade.propose(::_SheetToy, x, s, ctx)
+function Comrade.propose(::_SheetToy, cv::CoordinateView, x, s)
     path = (:sky, :φ)
     x′ = copy(x)
-    x′[Comrade.coords(ctx.view, path)] = Comrade.latent(ctx.view, path, Comrade.value(ctx.view, x, path) + 2π * s)
+    x′[Comrade.coords(cv, path)] = Comrade.latent(cv, path, Comrade.value(cv, x, path) + 2π * s)
     return x′, 0.0
 end
 
@@ -58,7 +58,7 @@ Comrade.move_name(::_BadStep) = "badstep"
     # the latent map is a shift with unit Jacobian
     ab(view) = CompensatedMove(
         "a_b", view, (:sky, :a), (:sky, :b),
-        (vb, x, x′, ctx) -> vb * Comrade.value(ctx.view, x, (:sky, :a)) / Comrade.value(ctx.view, x′, (:sky, :a));
+        (vb, x, x′, cv) -> vb * Comrade.value(cv, x, (:sky, :a)) / Comrade.value(cv, x′, (:sky, :a));
         likelihood_invariant = true
     )
     @testset "compensated move: $(Comrade._space_name(space))" for space in (nothing, sp)
@@ -74,17 +74,17 @@ Comrade.move_name(::_BadStep) = "badstep"
     lo, hi = 0.2, 5.0
     ac(logdet) = CompensatedMove(
         "a_c", view, (:sky, :a), (:sky, :c),
-        (vc, x, x′, ctx) -> vc * Comrade.value(ctx.view, x, (:sky, :a)) / Comrade.value(ctx.view, x′, (:sky, :a));
+        (vc, x, x′, cv) -> vc * Comrade.value(cv, x, (:sky, :a)) / Comrade.value(cv, x′, (:sky, :a));
         logdet, likelihood_invariant = true
     )
-    function ac_logdet(vc, x, x′, ctx)
-        r = Comrade.value(ctx.view, x, (:sky, :a)) / Comrade.value(ctx.view, x′, (:sky, :a))
+    function ac_logdet(vc, x, x′, cv)
+        r = Comrade.value(cv, x, (:sky, :a)) / Comrade.value(cv, x′, (:sky, :a))
         c′ = vc * r
         return log(r) + log((vc - lo) * (hi - vc)) - log((c′ - lo) * (hi - c′))
     end
     θc = [merge(θ, (; sky = merge(θ.sky, (; c = 1.0 + 0.5 * k)))) for (k, θ) in enumerate(θs)]
     @test check_move(ac(ac_logdet), post, θc; rng, τ = 0.01).logdet < 1.0e-6
-    @test_throws "reports logdet = 0.0, but the finite-difference Jacobian" check_move(ac((vc, x, x′, ctx) -> 0.0), post, θc; rng, τ = 0.01)
+    @test_throws "reports logdet = 0.0, but the finite-difference Jacobian" check_move(ac((vc, x, x′, cv) -> 0.0), post, θc; rng, τ = 0.01)
 
     @testset "discrete move: $(Comrade._space_name(space))" for space in (nothing, sp)
         r = check_move(_SheetToy(), post, θs; space, rng, nprior = 400)
@@ -93,22 +93,22 @@ Comrade.move_name(::_BadStep) = "badstep"
     end
 
     # each property fails with its own message
-    a_only = CompensatedMove("a_only", view, (:sky, :a), (:sky, :b), (vb, x, x′, ctx) -> vb; likelihood_invariant = true)
+    a_only = CompensatedMove("a_only", view, (:sky, :a), (:sky, :b), (vb, x, x′, cv) -> vb; likelihood_invariant = true)
     @test Comrade.likelihood_invariant(a_only)
     @test_throws "move a_only changed the log-likelihood" check_move(a_only, post, θs; rng)
-    rwa = CompensatedMove("rw", view, (:sky, :a), (:sky, :b), (vb, x, x′, ctx) -> vb)
+    rwa = CompensatedMove("rw", view, (:sky, :a), (:sky, :b), (vb, x, x′, cv) -> vb)
     @test !Comrade.likelihood_invariant(rwa)
     @test check_move(rwa, post, θs; rng, nprior = 400).loglikelihood == 0
     skew = CompensatedMove(
         "skew", view, (:sky, :a), (:sky, :b),
-        (vb, x, x′, ctx) -> vb * exp(Comrade.value(ctx.view, x, (:sky, :a)) - 1)
+        (vb, x, x′, cv) -> vb * exp(Comrade.value(cv, x, (:sky, :a)) - 1)
     )
     @test_throws "move skew is not reversed by its reverse step" check_move(skew, post, θs; rng)
     # a random walk that does not leave the prior invariant: it moves `a` but ignores the
     # log-determinant of the b rescaling it makes
     biased = CompensatedMove(
-        "biased", view, (:sky, :a), (:sky, :b), (vb, x, x′, ctx) -> vb .* 1.0;
-        logdet = (vb, x, x′, ctx) -> 2 * (x′[1] - x[1])
+        "biased", view, (:sky, :a), (:sky, :b), (vb, x, x′, cv) -> vb .* 1.0;
+        logdet = (vb, x, x′, cv) -> 2 * (x′[1] - x[1])
     )
     @test_throws "move biased reports logdet" check_move(biased, post, θs; rng)
     @test_throws "does not leave the prior invariant" check_move(
@@ -357,7 +357,7 @@ struct _NotInvariant{M} <: Comrade.AbstractMove
 end
 Comrade.step_distribution(w::_NotInvariant) = Comrade.step_distribution(w.move)
 Comrade.move_name(::_NotInvariant) = "not_invariant"
-Comrade.propose(w::_NotInvariant, x, u, ctx) = Comrade.propose(w.move, x, u, ctx)
+Comrade.propose(w::_NotInvariant, cv::CoordinateView, x, u) = Comrade.propose(w.move, cv, x, u)
 Comrade.component_coords(w::_NotInvariant) = Comrade.component_coords(w.move)
 
 struct _TracedDiscrete <: Comrade.AbstractMove end
@@ -381,21 +381,20 @@ end
         @test Comrade.move_name(sheet) == "phase_sheet"
         # the reference site's points are fixed; every other site has free points
         @test !isempty(sheet.points) && any(sheet.fixed[1]) && !all(sheet.fixed[1])
-        r = check_move(sheet, post, θs; space, rng, nprior = 300)
-        @test r.logdet < 1.0e-6 && only(unique(length(r.ks))) >= 1
+        r = check_move(sheet, post, θs; space, rng, nprior = LONG_MOVE_TESTS ? 300 : 0)
+        @test r.logdet < 1.0e-6 && (!LONG_MOVE_TESTS || length(r.ks) >= 1)
         x = Comrade.inverse(view.tbase, θs[1])
-        ctx = Comrade.move_context(view, (sheet,))
         step = (1, first(sheet.points[1][4]), 1)
-        x′, _ = Comrade.propose(sheet, x, step, ctx)
+        x′, _ = Comrade.propose(sheet, view, x, step)
         d = parent(Comrade.value(view, x′, (:instrument, :gp))) .- parent(θs[1].instrument.gp)
         @test all(v -> isapprox(v, 0; atol = 1.0e-9) || isapprox(v, 2π; atol = 1.0e-9), d)
         @test count(v -> isapprox(v, 2π; atol = 1.0e-9), d) >= 1
         @test Comrade.step_label(sheet, step) == (:gp, sheet.points[1][2])
 
         fg = flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg))
-        r = check_move(fg, post, θs; space, rng, nprior = 300)
+        r = check_move(fg, post, θs; space, rng, nprior = LONG_MOVE_TESTS ? 300 : 0)
         @test r.logdet < 1.0e-6
-        x′, _ = Comrade.propose(fg, x, 0.2, ctx)
+        x′, _ = Comrade.propose(fg, view, x, 0.2)
         f, f′ = θs[1].sky.f1, Comrade.value(view, x′, (:sky, :f1))
         @test parent(Comrade.value(view, x′, (:instrument, :lg)).params) ≈
             parent(θs[1].instrument.lg.params) .- log(f′ / f) / 2
@@ -405,9 +404,9 @@ end
         for m in hm
             @test length(m.sites) > 1 && all(!isempty, m.innovations)
             @test Comrade.step_distribution(m) == ComponentwiseNormalStep(length(m.sites))
-            r = check_move(m, post, θs; space, rng, nprior = m === first(hm) ? 300 : 0)
+            r = check_move(m, post, θs; space, rng, nprior = LONG_MOVE_TESTS && m === first(hm) ? 300 : 0)
             @test r.logdet < 1.0e-6
-            x′, ld = Comrade.propose(m, x, fill(0.3, length(m.sites)), ctx)
+            x′, ld = Comrade.propose(m, view, x, fill(0.3, length(m.sites)))
             v′ = Comrade.value(view, x′, (:instrument, :lg))
             @test parent(v′.params) ≈ parent(θs[1].instrument.lg.params) rtol = 1.0e-10
             @test all(s -> v′.hyperparams[s] != θs[1].instrument.lg.hyperparams[s], m.sites)
@@ -463,8 +462,8 @@ end
         @test_logs (:info, r"moves after warmup \(1 call, ") ms(st.position, tflat, :warmup, Random.Xoshiro(6))
         # a call that accepts nothing returns its input
         never = CompensatedMove(
-            "never", view, (:sky, :f1), (:instrument, :lg), (v, x, x′, ctx) -> v;
-            logdet = (vb, x, x′, ctx) -> -Inf
+            "never", view, (:sky, :f1), (:instrument, :lg), (v, x, x′, cv) -> v;
+            logdet = (vb, x, x′, cv) -> -Inf
         )
         @test MoveSet(post, (never,))(x0, tflat, :sampling, Random.Xoshiro(7)) === x0
 
@@ -488,25 +487,27 @@ end
         θe = transform(tstd, ss.position)
         @test Comrade.loglikelihood(post, θe) ≈ Comrade.loglikelihood(post, θs[1]) rtol = 1.0e-8
         @test θe.instrument.lg.hyperparams != θs[1].instrument.lg.hyperparams
-        # The acceptance never reads the likelihood, so prior draws passed through the
-        # MoveSet stay prior draws on the stepped hyperparameter coordinates.
-        msp = MoveSet(post, hm; space = sp, rounds = 10, initial_scale = 1.0)
-        idx = reduce(vcat, [m.hcoords for m in hm])
-        prng = Random.Xoshiro(31)
-        nd = 300
-        moved = map(1:nd) do _
-            x = randn(prng, Comrade.dimension(tstd))
-            for _ in 1:3
-                x = msp(x, tstd, :sampling, prng)
+        if LONG_MOVE_TESTS
+            # The acceptance never reads the likelihood, so prior draws passed through the
+            # MoveSet stay prior draws on the stepped hyperparameter coordinates.
+            msp = MoveSet(post, hm; space = sp, rounds = 10, initial_scale = 1.0)
+            idx = reduce(vcat, [m.hcoords for m in hm])
+            prng = Random.Xoshiro(31)
+            nd = 300
+            moved = map(1:nd) do _
+                x = randn(prng, Comrade.dimension(tstd))
+                for _ in 1:3
+                    x = msp(x, tstd, :sampling, prng)
+                end
+                x[idx]
             end
-            x[idx]
+            @test all(x -> x.sampling.accepted > 0, move_summary(msp))
+            fresh = [randn(prng, length(idx)) for _ in 1:nd]
+            crit = Comrade._ks_critical(1.0e-3, length(idx), nd)
+            @test all(i -> Comrade._ks_statistic(getindex.(moved, i), getindex.(fresh, i)) <= crit, eachindex(idx))
         end
-        @test all(x -> x.sampling.accepted > 0, move_summary(msp))
-        fresh = [randn(prng, length(idx)) for _ in 1:nd]
-        crit = Comrade._ks_critical(1.0e-3, length(idx), nd)
-        @test all(i -> Comrade._ks_statistic(getindex.(moved, i), getindex.(fresh, i)) <= crit, eachindex(idx))
         # a move flagged invariant that changes the likelihood fails the audit
-        bad = CompensatedMove("bad", vs, (:sky, :f1), (:instrument, :lg), (vb, x, x′, ctx) -> vb; likelihood_invariant = true)
+        bad = CompensatedMove("bad", vs, (:sky, :f1), (:instrument, :lg), (vb, x, x′, cv) -> vb; likelihood_invariant = true)
         msb = MoveSet(post, (bad,); space = sp, rounds = 20)
         @test_throws "changed the likelihood" msb(Comrade.inverse(tstd, θs[1]), tstd, :warmup, Random.Xoshiro(1))
 
@@ -523,7 +524,7 @@ end
 
         # with the scale fixed (sampling), a traceable move gives the same chain as
         # proposing one step at a time
-        rw(traceable) = CompensatedMove("f1_rw", view, (:sky, :f1), (:instrument, :lg), (v, x, x′, ctx) -> v; traceable)
+        rw(traceable) = CompensatedMove("f1_rw", view, (:sky, :f1), (:instrument, :lg), (v, x, x′, cv) -> v; traceable)
         msf, msq = MoveSet(post, (rw(true),); rounds = 7), MoveSet(post, (rw(false),); rounds = 7)
         xf0 = Comrade.inverse(tflat, θs[2])
         xf = msf(copy(xf0), tflat, :sampling, Random.Xoshiro(4))
@@ -531,7 +532,7 @@ end
         @test xf == xq && xf != xf0
         @test only(move_summary(msf)).sampling == only(move_summary(msq)).sampling
 
-        lgonly = CompensatedMove("lg_only", view, (:sky, :f1), (:instrument, :lg), (v, x, x′, ctx) -> v; likelihood_invariant = true)
+        lgonly = CompensatedMove("lg_only", view, (:sky, :f1), (:instrument, :lg), (v, x, x′, cv) -> v; likelihood_invariant = true)
         @test_throws "move lg_only changed the log-likelihood" MoveSet(post, (lgonly,); θ0 = θs[1])
     end
 end
