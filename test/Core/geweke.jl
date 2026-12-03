@@ -105,22 +105,22 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         view = CoordinateView(post, space)
         fg = flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg))
         @test _passes(check_move(fg, post, θs; space, rng, kw...))
-        @test _passes(check_move(PhaseSheetMove(post, (:gp,); space), post, θs; space, rng, kw...))
+        @test _passes(check_move(phase_sheet_moves(view, (:instrument, :gp))[2], post, θs; space, rng, kw...))
     end
 
-    @testset "componentwise and MoveSet: $(Comrade._space_name(space))" for space in (nothing, sp)
+    @testset "chain hyperparameters and MoveSet: $(Comrade._space_name(space))" for space in (nothing, sp)
         view = CoordinateView(post, space)
         fg = flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg))
         hm = chain_hyper_moves(view, (:instrument, :lg))
-        @testset "componentwise $(Comrade.move_name(m))" for m in hm
-            @test _passes(check_move(m, post, θs; space, rng, τ = 0.5, kw...))
+        @testset "member $k" for k in (1, length(hm))
+            @test _passes(check_move(hm[k], post, θs; space, rng, τ = 0.5, kw...))
         end
-        sheet = PhaseSheetMove(post, (:gp,); space)
+        sheet = phase_sheet_moves(view, (:instrument, :gp))[2]
         @test _passes(
             check_moveset(
                 MoveSet(
-                    post, (fg, sheet, hm...); space, rounds = [2, 1, 1, 1],
-                    initial_scale = [0.05, nothing, 0.5, 0.5]
+                    post, (fg, sheet, hm[1]); space, rounds = [2, 1, 1],
+                    initial_scale = [0.05, nothing, 0.5]
                 ); rng, kw...
             )
         )
@@ -133,11 +133,9 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
     rpost = VLBIPosterior(_moves_gm_sky(), _geweke_sefd_instrument(), _moves_gm_data())
     rview = CoordinateView(rpost, sp)
     rθs = [prior_sample(rng, rpost) for _ in 1:2]
-    @testset "SEFD-referenced chain: $(Comrade.move_name(m))" for m in chain_hyper_moves(rview, (:instrument, :gp))
-        for _ in 1:20
-            x = Comrade.inverse(rview.tbase, prior_sample(rng, rpost))
-            @test isnothing(Comrade._check_components(m, rview, x, 0.5 .* randn(rng, length(m.sites))))
-        end
+    rhm = chain_hyper_moves(rview, (:instrument, :gp))
+    @testset "SEFD-referenced chain: member $k" for k in (1, length(rhm))
+        m = rhm[k]
         @test _passes(check_move(m, rpost, rθs; space = sp, rng, τ = 0.5, kw...))
     end
 

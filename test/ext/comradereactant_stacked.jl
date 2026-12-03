@@ -90,3 +90,39 @@ _hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(a
         end
     end
 end
+
+# Hyperpriors whose StdNormal transports compile with Reactant.
+@instrument function _gm_moves_instrument()
+    return @jones begin
+        lg ~ ArrayPrior(GaussMarkovSitePrior(ScanSeg(), OrnsteinUhlenbeck(σ = VLBIExponential(0.1), τ = VLBIExponential(2.0))))
+        gp ~ ArrayPrior(GaussMarkovSitePrior(ScanSeg(), OrnsteinUhlenbeck(σ = 2.0, τ = 2.0)); refant = SEFDReference(0.0))
+        return SingleStokesGain(exp(complex(lg, gp)))
+    end
+end
+
+# The built-in chain moves compiled with Reactant take the same steps as on the host.
+@testset "chain moves under Reactant" begin
+    _, vis, _, _, _ = load_data()
+    skym = SkyModel(test_model, test_prior(), imagepixels(μas2rad(150.0), μas2rad(150.0), 12, 12))
+    post_cpu = VLBIPosterior(skym, _gm_moves_instrument(), vis; admode = nothing)
+    sp = Comrade.PT.StdNormal()
+    thost = Comrade.transport_to(post_cpu, sp)
+    tdev = Comrade.transport_to(Comrade.prepare_device(post_cpu, Comrade.ComradeBase.ReactantEx()), sp)
+    view = CoordinateView(thost)
+    x0 = Comrade.inverse(thost, prior_sample(Random.Xoshiro(1), post_cpu))
+    xd = Reactant.to_rarray(x0)
+    nmax = 4
+    @testset "$(Comrade.move_name(s))" for s in (
+            phase_sheet_moves(view, (:instrument, :gp)), chain_hyper_moves(view, (:instrument, :lg)),
+            StackedMove((flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg)),)),
+        )
+        draws = Comrade.step_draws(s, Random.Xoshiro(2), fill(0.3, length(s)), nmax)
+        sd, drawsd = Reactant.to_rarray(s), map(Reactant.to_rarray, draws)
+        steps = @compile Comrade.run_sweeps(tdev, sd, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
+        xh, sh = Comrade.run_sweeps(thost, s, x0, draws..., nmax)
+        xr, sr = steps(tdev, sd, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
+        @test Array(xr) ≈ xh atol = 1.0e-10
+        @test Array(sr.accepted) == sh.accepted && any(sh.accepted)
+        @test Array(sr.logα) ≈ sh.logα atol = 1.0e-10
+    end
+end

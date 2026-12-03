@@ -211,7 +211,9 @@ Comrade.MHMoves
 Comrade.adapt_scales!
 Comrade.ChainHyperMove
 Comrade.PhaseSheetMove
+Comrade.phase_sheet_moves
 Comrade.chain_hyper_moves
+Comrade.FluxGainMove
 Comrade.flux_gain_move
 Comrade.CoordinateView
 Comrade.check_move

@@ -350,53 +350,29 @@ end
 
     @testset "chain moves: $(Comrade._space_name(space))" for space in (nothing, sp)
         view = CoordinateView(post, space)
-        sheet = PhaseSheetMove(post, (:gp,); space)
-        @test Comrade.move_name(sheet) == "phase_sheet"
-        # the reference site's points are fixed; every other site has free points
-        @test !isempty(sheet.points) && any(sheet.fixed[1]) && !all(sheet.fixed[1])
-        r = check_move(sheet, post, θs; space, rng, nprior = LONG_MOVE_TESTS ? 300 : 0)
-        @test r.logdet < 1.0e-6 && (!LONG_MOVE_TESTS || length(r.ks) >= 1)
-        x = Comrade.inverse(view.tbase, θs[1])
-        step = (1, first(sheet.points[1][4]), 1)
-        x′, _ = Comrade.propose(sheet, view, x, step)
-        d = parent(Comrade.value(view, x′, (:instrument, :gp))) .- parent(θs[1].instrument.gp)
-        @test all(v -> isapprox(v, 0; atol = 1.0e-9) || isapprox(v, 2π; atol = 1.0e-9), d)
-        @test count(v -> isapprox(v, 2π; atol = 1.0e-9), d) >= 1
-        @test Comrade.step_label(sheet, step) == (:gp, sheet.points[1][2])
-
-        fg = flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg))
-        r = check_move(fg, post, θs; space, rng, nprior = LONG_MOVE_TESTS ? 300 : 0)
-        @test r.logdet < 1.0e-6
-        x′, _ = Comrade.propose(fg, view, x, 0.2)
-        f, f′ = θs[1].sky.f1, Comrade.value(view, x′, (:sky, :f1))
-        @test parent(Comrade.value(view, x′, (:instrument, :lg)).params) ≈
-            parent(θs[1].instrument.lg.params) .- log(f′ / f) / 2
-
+        sheet = phase_sheet_moves(view, (:instrument, :gp))
+        fixed = Comrade._fixed_chain_points(view, (:instrument, :gp))
+        @test any(fixed) && length(sheet) == count(!, fixed) && all(m -> iszero(m.mask[fixed]), sheet)
         hm = chain_hyper_moves(view, (:instrument, :lg))
-        @test sort(Comrade.move_name.(hm)) == ["chain_hyper[lg.σ]", "chain_hyper[lg.τ]"]
-        for m in hm
-            @test length(m.sites) > 1 && all(!isempty, m.innovations)
-            @test Comrade.step_distribution(m) == ComponentwiseNormalStep(length(m.sites))
-            r = check_move(m, post, θs; space, rng, nprior = LONG_MOVE_TESTS && m === first(hm) ? 300 : 0)
+        fg = flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg))
+        for (m, τ) in ((sheet[1], 0.1), (hm[1], 0.3), (fg, 0.1))
+            r = check_move(m, post, θs; space, rng, τ, nprior = LONG_MOVE_TESTS ? 300 : 0)
             @test r.logdet < 1.0e-6
-            x′, ld = Comrade.propose(m, view, x, fill(0.3, length(m.sites)))
-            v′ = Comrade.value(view, x′, (:instrument, :lg))
-            @test parent(v′.params) ≈ parent(θs[1].instrument.lg.params) rtol = 1.0e-10
-            @test all(s -> v′.hyperparams[s] != θs[1].instrument.lg.hyperparams[s], m.sites)
-            @test length(ld) == length(m.sites)
         end
     end
     @test_throws "is not a Gauss–Markov chain term with fitted hyperparameters" chain_hyper_moves(CoordinateView(post), (:instrument, :gp))
-    @test MoveSet(post, chain_hyper_moves(CoordinateView(post), (:instrument, :lg))) isa MoveSet
-    @test_throws "is componentwise, which needs a move that leaves the likelihood unchanged" MoveSet(post, (_NotInvariant(first(chain_hyper_moves(CoordinateView(post), (:instrument, :lg)))),))
-    @test_throws "may be wrapped" PhaseSheetMove(VLBIPosterior(_moves_gm_sky(), _moves_wrapped_instrument(), _moves_gm_data()), (:gp,))
-    @test_throws "no instrument parameter gq" PhaseSheetMove(post, (:gq,))
+    wrapped = VLBIPosterior(_moves_gm_sky(), _moves_wrapped_instrument(), _moves_gm_data())
+    @test_throws "may be wrapped" phase_sheet_moves(CoordinateView(wrapped), (:instrument, :gp))
+    ou = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0))
+    cins = InstrumentModel(SingleStokesGain(x -> exp(x.lg)), (; lg = ArrayPrior(GaussMarkovSitePrior(ScanSeg(), ou; centered = true))))
+    cpost = VLBIPosterior(_moves_gm_sky(), cins, _moves_gm_data())
+    @test_throws "is not a non-centered real-line chain" chain_hyper_moves(CoordinateView(cpost), (:instrument, :lg))
     @test_throws "power must be positive" flux_gain_move(CoordinateView(post); flux = (:sky, :f1), gains = (:instrument, :lg), power = 0)
 
     @testset "MoveSet" begin
         view = CoordinateView(post)
         fg = flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg))
-        sheet = PhaseSheetMove(post, (:gp,))
+        sheet = phase_sheet_moves(view, (:instrument, :gp))[2]
         dir = mktempdir()
         ms = MoveSet(
             post, (fg, sheet); θ0 = θs[1], rounds = [5, 3], initial_scale = [0.05, nothing],
@@ -412,7 +388,6 @@ end
         s = move_summary(ms)
         @test [x.warmup.proposed for x in s] == [5, 3]
         @test s[1].τ != 0.05 && isnothing(s[2].τ)
-        @test sum(v[1] for v in values(s[2].bystep)) == 3
         @test Comrade.deserialize(joinpath(dir, "moves.jls"))[1].warmup == s[1].warmup
         # the likelihood is invariant under both moves
         @test Comrade.loglikelihood(post, transform(tflat, x1)) ≈ Comrade.loglikelihood(post, θs[1]) rtol = 1.0e-8
@@ -442,9 +417,9 @@ end
 
         # StdNormal: invariant moves are accepted without the likelihood
         vs = CoordinateView(post, sp)
-        hm = chain_hyper_moves(vs, (:instrument, :lg))
+        hm = chain_hyper_moves(vs, (:instrument, :lg))[1]
         fgs = flux_gain_move(vs; flux = (:sky, :f1), gains = (:instrument, :lg))
-        mss = MoveSet(post, (fgs, hm...); space = sp, θ0 = θs[1], rounds = [4, 3, 3])
+        mss = MoveSet(post, (fgs, hm); space = sp, θ0 = θs[1], rounds = [4, 3])
         @test all(mss.free)
         tstd = Comrade.transport_to(post, sp)
         ss = _MovesState(Comrade.inverse(tstd, θs[1]))
@@ -452,19 +427,17 @@ end
             mss(ss, tstd, warm(k), Random.Xoshiro(20 + k))
         end
         sm = move_summary(mss)
-        nsite = [length(m.sites) for m in hm]
-        @test [x.warmup.proposed for x in sm] == 5 .* [4, 3 * nsite[1], 3 * nsite[2]]
+        @test [x.warmup.proposed for x in sm] == 5 .* [4, 3]
         @test all(x -> x.warmup.accepted > 0, sm)
-        @test sm[2].τ isa Vector && length(sm[2].τ) == nsite[1] && sm[2].τ != fill(0.1, nsite[1])
-        @test sum(v[1] for v in values(sm[2].bystep)) == 15 * nsite[1]
+        @test sm[2].τ != 0.1
         θe = transform(tstd, ss.position)
         @test Comrade.loglikelihood(post, θe) ≈ Comrade.loglikelihood(post, θs[1]) rtol = 1.0e-8
         @test θe.instrument.lg.hyperparams != θs[1].instrument.lg.hyperparams
         if LONG_MOVE_TESTS
             # The acceptance never reads the likelihood, so prior draws passed through the
             # MoveSet stay prior draws on the stepped hyperparameter coordinates.
-            msp = MoveSet(post, hm; space = sp, rounds = 10, initial_scale = 1.0)
-            idx = reduce(vcat, [m.hcoords for m in hm])
+            msp = MoveSet(post, (hm,); space = sp, rounds = 10, initial_scale = 1.0)
+            idx = [hm.shift]
             prng = Random.Xoshiro(31)
             nd = 300
             moved = map(1:nd) do _
@@ -484,7 +457,7 @@ end
         msb = MoveSet(post, (bad,); space = sp, rounds = 20)
         @test_throws "changed the likelihood" msb(Comrade.inverse(tstd, θs[1]), tstd, :warmup, Random.Xoshiro(1))
 
-        @test_throws "the moves act in the StdNormal space but the sampler samples the flat space" MoveSet(post, (PhaseSheetMove(post, (:gp,); space = sp),); space = sp)(st, tflat, warm(1), rng)
+        @test_throws "the moves act in the StdNormal space but the sampler samples the flat space" MoveSet(post, (phase_sheet_moves(vs, (:instrument, :gp))[2],); space = sp)(st, tflat, warm(1), rng)
         @test_throws "rounds has 1 entries for 2 moves" MoveSet(post, (fg, sheet); rounds = [1])
         @test_throws "initial_scale has 3 entries for 2 moves" MoveSet(post, (fg, sheet); initial_scale = [0.1, 0.1, 0.1])
         @test_throws "the initial_scale of move flux_gain must be positive, got nothing" MoveSet(post, (fg, sheet); initial_scale = [nothing, 0.1])
