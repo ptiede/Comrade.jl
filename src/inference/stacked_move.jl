@@ -106,7 +106,7 @@ function Base.getindex(s::StackedMove{T}, k) where {T}
 end
 
 member_field(v::AbstractVector, k) = _rget(v, k)
-member_field(a::AbstractArray, k) = copy(selectdim(a, ndims(a), k))
+member_field(a::AbstractArray, k) = a[ntuple(_ -> Colon(), ndims(a) - 1)..., k]
 member_field(v, k) = v
 
 Base.length(s::StackedMove) = s.n

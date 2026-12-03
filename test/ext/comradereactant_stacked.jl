@@ -12,6 +12,15 @@ _log_toy_prior() = (
     φ = VLBIGaussian(0.0, 3.0),
 )
 
+# Adds `u w` to the point: a stack of these stores the directions `w` as a matrix.
+struct _DirectionMove{V} <: Comrade.AbstractMove
+    w::V
+end
+Comrade.step_distribution(::_DirectionMove) = NormalStep()
+Comrade.propose(m::_DirectionMove, ::CoordinateView, x, u) = x .+ u .* m.w, 0.0
+
+_hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(args...)))
+
 # `mh_steps` of stacked moves compiled with Reactant: the same random numbers give the same
 # steps as on the host, the step loop has no branch on the member, and the number of sweeps is
 # a runtime input. Uses the test moves of test/Core/moves.jl.
@@ -32,6 +41,7 @@ _log_toy_prior() = (
         nmax = 20
         @testset "$(Comrade.move_name(fam))" for fam in (
                 StackedMove([_ProductMove(1, 2), _ProductMove(3, 1)]), StackedMove([_WalkMove(1), _WalkMove(4)]),
+                StackedMove([_DirectionMove([1.0, 0.0, 0.0, 0.0]), _DirectionMove([0.0, 0.5, 0.5, 0.0])]),
             )
             famd = Reactant.to_rarray(fam)
             draws = Comrade.step_draws(fam, Random.Xoshiro(2), [0.2, 0.3], nmax)
@@ -63,6 +73,20 @@ _log_toy_prior() = (
             h = MHMoves(fam; τ = [0.2, 0.3], n = 5)
             adapt_scales!(h, map(Array, s2), 0)
             @test all(isfinite, h.τ) && h.τ != [0.2, 0.3]
+        end
+
+        # the compiled program does not grow with the number of members
+        @testset "$name" for (name, mk) in (
+                ("walk", i -> _WalkMove(mod1(i, 4))), ("direction", i -> _DirectionMove(Float64.(1:4 .== mod1(i, 4)))),
+            )
+            nops = map((2, 32)) do m
+                mh = MHMoves(
+                    Reactant.to_rarray(StackedMove([mk(i) for i in 1:m]));
+                    τ = Reactant.to_rarray(fill(0.1, m)), n = Reactant.ConcreteRNumber(5), nmax = 5
+                )
+                _hlo_ops(mh_steps, Reactant.ReactantRNG(), tdev, mh, xd)
+            end
+            @test nops[1] == nops[2]
         end
     end
 end
