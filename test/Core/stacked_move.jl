@@ -32,23 +32,20 @@ samefields(a, b) = typeof(a) === typeof(b) &&
     s = StackedMove(moves)
 
     @testset "construction" begin
-        @test Comrade.nmembers(s) == 3
-        @test Comrade.member_name.(Ref(s), 1:3) == ["stack[_StackToy][1]", "stack[_StackToy][2]", "stack[_StackToy][3]"]
+        @test length(s) == 3 && eltype(s) == typeof(moves[1])
         @test Comrade.move_name(s) == "stack[_StackToy]"
         @test Comrade.move_name(StackedMove(moves; name = "toys")) == "toys"
-        @test Comrade.member_name(StackedMove(moves; name = "toys"), 2) == "toys[2]"
-        @test stack_kind(s) === SequentialStack()
-        @test stack_kind(StackedMove(moves; separable = true)) === SeparableStack()
         @test s.fields.w == [1.0 3.0 5.0; 2.0 4.0 6.0]
         @test s.fields.i == [1, 3, 5]
         @test s.fields.f === sin
         @test StackedMove([_StackToy(k, [1.0], adder(1.0)) for k in 1:2]).fields.f(1.0) == 2.0
         @test Comrade.likelihood_invariant(s)
-        @test samefields(member(StackedMove((_StackToy(2, [0.0]),)), 1), _StackToy(2, [0.0]))
+        @test samefields(StackedMove((_StackToy(2, [0.0]),))[1], _StackToy(2, [0.0]))
     end
 
     @testset "member round trip" begin
-        @test all(k -> samefields(member(s, k), moves[k]), eachindex(moves))
+        @test all(k -> samefields(s[k], moves[k]), eachindex(moves))
+        @test all(splat(samefields), zip(s, moves)) && length(collect(s)) == 3
     end
 
     @testset "construction errors" begin
@@ -73,12 +70,12 @@ samefields(a, b) = typeof(a) === typeof(b) &&
 
     @testset "generic indexing" begin
         so = StackedMove(OffsetVector(moves, -1))
-        @test Comrade.nmembers(so) == 3
-        @test all(k -> samefields(member(so, k), moves[k]), eachindex(moves))
+        @test length(so) == 3
+        @test all(k -> samefields(so[k], moves[k]), eachindex(moves))
 
         ow = [_StackToy(k, OffsetVector([k, k + 1.0], 0:1)) for k in 1:2]
         sw = StackedMove(ow)
-        @test all(k -> samefields(member(sw, k), ow[k]), eachindex(ow))
-        @test axes(member(sw, 2).w) == (0:1,)
+        @test all(k -> samefields(sw[k], ow[k]), eachindex(ow))
+        @test axes(sw[2].w) == (0:1,)
     end
 end

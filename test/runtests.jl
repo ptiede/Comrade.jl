@@ -26,5 +26,5 @@ include(joinpath(@__DIR__, "test_util.jl"))
     include(joinpath(@__DIR__, "ext/comradedynesty.jl"))
     include(joinpath(@__DIR__, "ext/comradenested.jl"))
     include(joinpath(@__DIR__, "ext/comradereactant.jl"))
-    include(joinpath(@__DIR__, "ext/comradereactant_families.jl"))
+    include(joinpath(@__DIR__, "ext/comradereactant_stacked.jl"))
 end

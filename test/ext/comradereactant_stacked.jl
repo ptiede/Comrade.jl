@@ -12,10 +12,10 @@ _log_toy_prior() = (
     φ = VLBIGaussian(0.0, 3.0),
 )
 
-# `mh_steps` of move families compiled with Reactant: the same random numbers give the same
-# steps as on the host, the step loop has no branch on the member, and the number of steps is
-# a runtime input. Uses the test families of test/Core/moves.jl.
-@testset "move families under Reactant" begin
+# `mh_steps` of stacked moves compiled with Reactant: the same random numbers give the same
+# steps as on the host, the step loop has no branch on the member, and the number of sweeps is
+# a runtime input. Uses the test moves of test/Core/moves.jl.
+@testset "stacked moves under Reactant" begin
     _, vis, _, _, _ = load_data()
     vis = Comrade.EHTObservationTable{Comrade.datumtype(vis)}(
         Comrade.measurement(vis), 1000 .* Comrade.noise(vis), Comrade.arrayconfig(vis)
@@ -29,44 +29,40 @@ _log_toy_prior() = (
         tdev = isnothing(space) ? asflat(post_dev) : Comrade.transport_to(post_dev, space)
         x0 = Comrade.inverse(thost, prior_sample(Random.Xoshiro(1), post_cpu))
         xd = Reactant.to_rarray(x0)
-        nmax = 40
-        @testset "$(Comrade.move_name(fam))" for fam in (_ProductFamily([1, 3], [2, 1]), _WalkFamily([1, 4]))
+        nmax = 20
+        @testset "$(Comrade.move_name(fam))" for fam in (
+                StackedMove([_ProductMove(1, 2), _ProductMove(3, 1)]), StackedMove([_WalkMove(1), _WalkMove(4)]),
+            )
             famd = Reactant.to_rarray(fam)
-            draws = Comrade._family_draws(Random.Xoshiro(2), [0.2, 0.3], 2, nmax)
+            draws = Comrade.step_draws(fam, Random.Xoshiro(2), [0.2, 0.3], nmax)
             drawsd = map(Reactant.to_rarray, draws)
-            steps = @compile Comrade._mh_steps(tdev, famd, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
-            hlo = string(@code_hlo Comrade._mh_steps(tdev, famd, xd, drawsd..., Reactant.ConcreteRNumber(nmax)))
+            steps = @compile Comrade.run_sweeps(tdev, famd, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
+            hlo = string(@code_hlo Comrade.run_sweeps(tdev, famd, xd, drawsd..., Reactant.ConcreteRNumber(nmax)))
             @test occursin("stablehlo.while", hlo)
             @test !occursin("stablehlo.if", hlo) && !occursin("stablehlo.case", hlo)
-            for n in (nmax, 15, 0)
-                xh, sh = Comrade._mh_steps(thost, fam, x0, draws..., n)
+            for n in (nmax, 7, 0)
+                xh, sh = Comrade.run_sweeps(thost, fam, x0, draws..., n)
                 xdn, sd = steps(tdev, famd, xd, drawsd..., Reactant.ConcreteRNumber(n))
                 @test Array(xdn) ≈ xh atol = 1.0e-12
-                @test Array(sd.member) == sh.member
                 @test isequal(isnan.(Array(sd.logα)), isnan.(sh.logα))
                 @test filter(!isnan, Array(sd.logα)) ≈ filter(!isnan, sh.logα) atol = 1.0e-10
                 @test Array(sd.accepted) == sh.accepted
-                n == nmax && @test 0 < count(sh.accepted) < nmax
+                n == nmax && @test 0 < count(sh.accepted) < 2nmax
                 n == 0 && @test Array(xdn) == x0
             end
 
-            mp = (; family = famd, τ = Reactant.to_rarray([0.2, 0.3]), n = Reactant.ConcreteRNumber(nmax), nmax)
+            mp = MHMoves(famd; τ = Reactant.to_rarray([0.2, 0.3]), n = Reactant.ConcreteRNumber(nmax), nmax)
             rng = Reactant.ReactantRNG()
             run = @compile mh_steps(rng, tdev, mp, xd)
             x1, s1 = run(rng, tdev, mp, xd)
-            m1 = Array(s1.member)
-            @test all(in(1:2), m1) && 0 < count(==(1), m1) < nmax
-            @test 0 < sum(Array(s1.accepted)) < nmax
+            @test size(Array(s1.logα)) == (2, nmax) && !any(isnan, Array(s1.logα))
+            @test 0 < sum(Array(s1.accepted)) < 2nmax
             @test Array(x1) != x0
-            x2, s2 = run(rng, tdev, merge(mp, (; n = Reactant.ConcreteRNumber(5))), xd)
-            @test all(==(0), Array(s2.member)[6:end]) && all(in(1:2), Array(s2.member)[1:5])
-            @test all(isnan, Array(s2.logα)[6:end])
-            mph = (; family = fam, τ = [0.2, 0.3], target_accept = 0.45, counts = Comrade._member_counts(2))
-            adapt_scales!(mph, map(Array, s2), :warmup)
-            @test sum(mph.counts.warmup.proposed) == 5
+            x2, s2 = run(rng, tdev, MHMoves(famd, mp.τ, Reactant.ConcreteRNumber(5), nmax), xd)
+            @test all(isnan, Array(s2.logα)[:, 6:end]) && !any(Array(s2.accepted)[:, 6:end])
+            h = MHMoves(fam; τ = [0.2, 0.3], n = 5)
+            adapt_scales!(h, map(Array, s2), 0)
+            @test all(isfinite, h.τ) && h.τ != [0.2, 0.3]
         end
     end
-    @test_throws "the move families product run on a device position through `mh_steps`" MoveSet(
-        post_cpu, (_ProductFamily([1, 3], [2, 1]),)
-    )(Reactant.to_rarray(Comrade.inverse(asflat(post_cpu), prior_sample(post_cpu))), asflat(post_dev), :sampling, Random.Xoshiro(1))
 end

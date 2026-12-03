@@ -2,7 +2,7 @@
 # StdNormal), the parameter view they read and write through, and checks of their
 # correctness.
 
-export CoordinateView, AbstractMove, NormalStep, ComponentwiseNormalStep, SymmetricDiscreteStep,
+export CoordinateView, AbstractMove, NormalStep, SignStep, ComponentwiseNormalStep, SymmetricDiscreteStep,
     CompensatedMove, check_move
 
 """
@@ -124,8 +124,7 @@ Supertype of Metropolis–Hastings moves on the latent point of a posterior. A m
 
 `propose` must not modify `x`. Proposing with the reverse step from the proposal must return
 to `x` with the opposite log-determinant.
-[`check_move`](@ref) tests a move. An [`AbstractMoveFamily`](@ref) implements a different
-protocol.
+[`check_move`](@ref) tests a move.
 """
 abstract type AbstractMove end
 
@@ -135,6 +134,15 @@ abstract type AbstractMove end
 A scalar step `u ~ N(0, τ²)`, where `τ` is the move's step scale. The reverse step is `−u`.
 """
 struct NormalStep end
+
+"""
+    SignStep()
+
+A step `s = ±1`, each sign with probability 1/2, for moves between discrete states. It has
+no step scale, so [`adapt_scales!`](@ref) leaves the scales of such a move unchanged. The
+reverse step is `−s`.
+"""
+struct SignStep end
 
 """
     ComponentwiseNormalStep(n)
@@ -177,17 +185,17 @@ function propose end
 """
     step_distribution(move)
 
-The step distribution of `move`: a [`NormalStep`](@ref), [`ComponentwiseNormalStep`](@ref)
-or [`SymmetricDiscreteStep`](@ref).
+The step distribution of `move`: a [`NormalStep`](@ref), [`SignStep`](@ref),
+[`ComponentwiseNormalStep`](@ref) or [`SymmetricDiscreteStep`](@ref).
 """
 function step_distribution end
 
 """
     move_name(move) -> String
 
-The name of `move` in logs and statistics.
+The name of `move` in logs and statistics (default: the name of its type).
 """
-function move_name end
+move_name(m::AbstractMove) = string(nameof(typeof(m)))
 
 """
     likelihood_invariant(move) -> Bool
@@ -232,10 +240,10 @@ step_label(::AbstractMove, step) = nothing
 
 function _step_distribution(m::AbstractMove)
     d = step_distribution(m)
-    d isa Union{NormalStep, ComponentwiseNormalStep, SymmetricDiscreteStep} || throw(
+    d isa Union{NormalStep, SignStep, ComponentwiseNormalStep, SymmetricDiscreteStep} || throw(
         ArgumentError(
             "the step distribution of move $(move_name(m)) is a $(typeof(d)), not a " *
-                "NormalStep, ComponentwiseNormalStep or SymmetricDiscreteStep"
+                "NormalStep, SignStep, ComponentwiseNormalStep or SymmetricDiscreteStep"
         )
     )
     return d
@@ -244,25 +252,17 @@ end
 _draw_step(::NormalStep, rng, τ) = τ * randn(rng)
 _draw_step(d::ComponentwiseNormalStep, rng, τ) = τ .* randn(rng, d.n)
 _draw_step(d::SymmetricDiscreteStep, rng, τ) = d.draw(rng)
+_draw_step(::SignStep, rng, τ) = rand(rng, (-1.0, 1.0))
 
-_reverse_step(::Union{NormalStep, ComponentwiseNormalStep}, u) = -u
+_reverse_step(::Union{NormalStep, SignStep, ComponentwiseNormalStep}, u) = -u
 _reverse_step(d::SymmetricDiscreteStep, step) = d.reverse(step)
 
 _rget(x, i) = ComradeBase.rgetindex(x, i)
 
-# Copies of `x` with coordinate `i`, or the block of coordinates from index `start` on,
-# replaced by `v`, and a view of the `L` coordinates from `start` on.
+# A copy of `x` with coordinate `i` replaced by `v`.
 function _with_coordinate(x, i, v)
     x′ = copy(x)
     ComradeBase.rsetindex!(x′, v, i)
-    return x′
-end
-
-_block(x, start, L) = view(x, range(start; length = L))
-
-function _with_block(x, start, v)
-    x′ = copy(x)
-    x′[range(start; length = length(v))] = v
     return x′
 end
 

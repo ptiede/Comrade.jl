@@ -86,22 +86,16 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         @test_throws "does not leave the posterior invariant" check_move(_Drift(rw(false), 0.05), post, θs; space, rng, rtol = Inf, kw...)
     end
 
-    @testset "move families: $(Comrade._space_name(space))" for space in (nothing, sp)
+    @testset "stacked moves: $(Comrade._space_name(space))" for space in (nothing, sp)
         _, vis, _, _, _ = load_data()
         g = imagepixels(μas2rad(150.0), μas2rad(150.0), 8, 8)
-        post = VLBIPosterior(SkyModel(_moves_toy_sky, _family_prior(), g), _noisier(vis, 1000.0))
+        post = VLBIPosterior(SkyModel(_moves_toy_sky, _stack_prior(), g), _noisier(vis, 1000.0))
         rng = Random.Xoshiro(47)
         θs = [prior_sample(rng, post) for _ in 1:2]
-        prod = _ProductFamily([1, 3], [2, 1])
-        walk = _WalkFamily([1, 4])
+        prod = StackedMove([_ProductMove(1, 2), _ProductMove(3, 1)])
+        walk = StackedMove([_WalkMove(1), _WalkMove(4)])
         @test all(_passes, check_move(prod, post, θs; space, rng, τ = 0.3, kw...))
         @test all(_passes, check_move(walk, post, θs; space, rng, kw...))
-        @test _passes(
-            check_moveset(MoveSet(post, (prod, walk); space, rounds = [2, 2], initial_scale = [0.3, 0.1]); rng, kw...)
-        )
-        @test_throws "does not leave the posterior invariant" check_moveset(
-            MoveSet(post, (_WalkFamily([1, 4], 0.05),); space, rounds = 2); rng, kw...
-        )
     end
 
     post = VLBIPosterior(_moves_gm_sky(), _geweke_instrument(), _moves_gm_data())

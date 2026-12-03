@@ -200,13 +200,14 @@ Comrade.default_disk_callback
 Comrade.AbstractMove
 Comrade.MoveSet
 Comrade.NormalStep
+Comrade.SignStep
 Comrade.ComponentwiseNormalStep
 Comrade.SymmetricDiscreteStep
 Comrade.CompensatedMove
-Comrade.AbstractMoveFamily
+Comrade.StackedMove
 Comrade.mh_step
 Comrade.mh_steps
-Comrade.move_params
+Comrade.MHMoves
 Comrade.adapt_scales!
 Comrade.ChainHyperMove
 Comrade.PhaseSheetMove
@@ -214,7 +215,6 @@ Comrade.chain_hyper_moves
 Comrade.flux_gain_move
 Comrade.CoordinateView
 Comrade.check_move
-Comrade.check_family
 Comrade.check_moveset
 Comrade.move_summary
 Comrade.move_seconds
@@ -226,8 +226,6 @@ The protocol a move implements, and the helpers for writing and checking one:
 Comrade.propose
 Comrade.step_distribution
 Comrade.move_name
-Comrade.nmembers
-Comrade.member_name
 Comrade.likelihood_invariant
 Comrade.traceable
 Comrade.step_label
