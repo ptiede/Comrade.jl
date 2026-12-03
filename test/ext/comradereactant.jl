@@ -234,50 +234,41 @@ end
     @test all(p -> all(isfinite, values(p.sky)), Comrade.postsamples(load_samples(mout)))
     rm(mdir; recursive = true)
 
-    # Traceable (compiled) and host moves on a device position match the host kernels
-    # for the same random numbers.
+    # A device call runs every entry in one compiled program, which adaptation does not
+    # recompile.
     mview = CoordinateView(post_cpu, sp)
     c = [1.0]
     scaled(v, x, x′, cv) = v * sum(c)
-    devmove = CompensatedMove("f1_dev", mview, @optic(_.sky.f1), @optic(_.sky.f2), scaled; traceable = true)
-    devmove2 = CompensatedMove("τ1_dev", mview, @optic(_.sky.τ1), @optic(_.sky.f2), scaled; traceable = true)
-    hostmove = CompensatedMove("ξ1_host", mview, @optic(_.sky.ξ1), @optic(_.sky.f2), scaled)
-    @test Comrade.traceable(devmove) && !Comrade.traceable(hostmove)
-    dmoves, drounds = (devmove, devmove2, hostmove), [6, 3, 4]
-    thost = Comrade.transport_to(post_cpu, sp)
+    move(name, shift) = CompensatedMove(name, mview, shift, @optic(_.sky.f2), scaled)
+    stacked = StackedMove([move("fτ", @optic(_.sky.f1)), move("fτ", @optic(_.sky.τ1))]; name = "fτ")
+    drounds = [6, 3, 4]
+    msd = MoveSet(post_cpu, (move("f1", @optic(_.sky.f1)), stacked, move("ξ1", @optic(_.sky.ξ1))); space = sp, rounds = drounds)
     tdev = Comrade.transport_to(post, sp)
-    xstart = Comrade.inverse(thost, prior_sample(Random.Xoshiro(3), post_cpu))
-    msd = MoveSet(post_cpu, dmoves; space = sp, rounds = drounds)
-    msh = MoveSet(post_cpu, dmoves; space = sp, rounds = drounds)
+    xstart = Comrade.inverse(Comrade.transport_to(post_cpu, sp), prior_sample(Random.Xoshiro(3), post_cpu))
     warm = (; phase = :warmup, step = 2, total = 20)
-    sh = msh(_DeviceMovesState(copy(xstart)), thost, warm, Random.Xoshiro(30))
     sd = msd(_DeviceMovesState(Reactant.to_rarray(xstart)), tdev, warm, Random.Xoshiro(30))
     @test sd.position isa Reactant.AbstractConcreteArray
-    @test Array(sd.position) ≈ sh.position rtol = 1.0e-9
-    @test [m.warmup for m in move_summary(msd)] == [m.warmup for m in move_summary(msh)]
-    @test [m.warmup.proposed for m in move_summary(msd)] == drounds
-    @test [m.τ for m in move_summary(msd)] ≈ [m.τ for m in move_summary(msh)]
-    @test sh.position != xstart
+    @test Array(sd.position) != xstart
+    @test [m.warmup.proposed for m in move_summary(msd)] == drounds .* [1, 2, 1]
+    @test all(m -> m.τ != fill(0.1, length(m.τ)), move_summary(msd))
+    program = msd.compiled[].f
+    msd(sd, tdev, warm, Random.Xoshiro(31))
+    @test msd.compiled[].f === program
 
-    # Likelihood-invariant moves skip the likelihood on device and host; `u` and `w` do
-    # not enter the sky.
+    # Likelihood-invariant moves leave the likelihood unchanged on the device; `u` and `w`
+    # do not enter the sky.
     post_u = VLBIPosterior(SkyModel(test_model, merge(gprior, (u = VLBIGaussian(0.0, 1.0), w = VLBIGaussian(0.0, 1.0))), g), vis; admode = nothing)
     uview = CoordinateView(post_u, sp)
     keep(v, x, x′, cv) = v
-    umove = CompensatedMove("u_dev", uview, @optic(_.sky.u), @optic(_.sky.f2), keep; likelihood_invariant = true, traceable = true)
-    wmove = CompensatedMove("w_host", uview, @optic(_.sky.w), @optic(_.sky.f2), keep; likelihood_invariant = true)
+    umove = CompensatedMove("u", uview, @optic(_.sky.u), @optic(_.sky.f2), keep; likelihood_invariant = true)
+    wmove = CompensatedMove("w", uview, @optic(_.sky.w), @optic(_.sky.f2), keep; likelihood_invariant = true)
     tdev_u = Comrade.transport_to(Comrade.prepare_device(post_u, ReactantEx()), sp)
     thost_u = Comrade.transport_to(post_u, sp)
     xu = Comrade.inverse(thost_u, prior_sample(Random.Xoshiro(4), post_u))
-    msu_h = MoveSet(post_u, (umove, wmove); space = sp, rounds = [5, 3])
-    msu_d = MoveSet(post_u, (umove, wmove); space = sp, rounds = [5, 3])
-    @test all(msu_d.free)
-    su_h = msu_h(_DeviceMovesState(copy(xu)), thost_u, warm, Random.Xoshiro(31))
-    su_d = msu_d(_DeviceMovesState(Reactant.to_rarray(xu)), tdev_u, warm, Random.Xoshiro(31))
-    @test Array(su_d.position) ≈ su_h.position rtol = 1.0e-9
-    @test [m.warmup for m in move_summary(msu_d)] == [m.warmup for m in move_summary(msu_h)]
-    @test [m.τ for m in move_summary(msu_d)] ≈ [m.τ for m in move_summary(msu_h)]
-    @test su_h.position[end] != xu[end]
+    msu = MoveSet(post_u, (umove, wmove); space = sp, rounds = [5, 3])
+    xu′ = Array(msu(_DeviceMovesState(Reactant.to_rarray(xu)), tdev_u, warm, Random.Xoshiro(31)).position)
+    @test xu′ != xu
+    @test Comrade.loglikelihood(post_u, transform(thost_u, xu′)) ≈ Comrade.loglikelihood(post_u, transform(thost_u, xu)) rtol = 1.0e-9
 
     # full run to disk in the StdNormal space
     dir = mktempdir()

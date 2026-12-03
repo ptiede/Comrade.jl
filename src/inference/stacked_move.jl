@@ -12,9 +12,9 @@ Each field of the member type is stored once:
 
   - an array field, which must have the same axes in every member, as one array with a
     trailing member dimension;
-  - a number field as a vector over members;
-  - any other field (transform nodes, paths, closures, …), which must be `isequal` in every
-    member, as its single value.
+  - a number field other than a `Bool` as a vector over members;
+  - any other field (`Bool` flags, transform nodes, optics, closures, …), which must be
+    `isequal` in every member, as its single value.
 
 `s[k]` rebuilds member `k`, so the member type needs a constructor taking all its fields in
 order. `name` labels the stack in statistics and errors.
@@ -72,14 +72,16 @@ function stack_field(f, vals::AbstractVector{<:AbstractArray})
 end
 
 stack_field(f, vals::AbstractVector{<:Number}) = vals
+stack_field(f, vals::AbstractVector{Bool}) = shared_field(f, vals)
+stack_field(f, vals) = shared_field(f, vals)
 
-function stack_field(f, vals)
+function shared_field(f, vals)
     v1 = first(vals)
     for (k, v) in enumerate(vals)
         isequal(v, v1) || throw(
             ArgumentError(
-                "field $f does not stack: it is neither an array nor a number, so it must be " *
-                    "equal in every member, but members 1 and $k differ; " *
+                "field $f does not stack: it is a Bool or neither an array nor a number, so " *
+                    "it must be equal in every member, but members 1 and $k differ; " *
                     "list those moves separately or make two stacks"
             )
         )

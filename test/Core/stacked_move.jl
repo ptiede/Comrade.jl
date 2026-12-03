@@ -38,6 +38,7 @@ samefields(a, b) = typeof(a) === typeof(b) &&
         @test s.fields.w == [1.0 3.0 5.0; 2.0 4.0 6.0]
         @test s.fields.i == [1, 3, 5]
         @test s.fields.f === sin
+        @test s.fields.invariant === true
         @test StackedMove([_StackToy(k, [1.0], adder(1.0)) for k in 1:2]).fields.f(1.0) == 2.0
         @test Comrade.likelihood_invariant(s)
         @test samefields(StackedMove((_StackToy(2, [0.0]),))[1], _StackToy(2, [0.0]))
@@ -59,7 +60,7 @@ samefields(a, b) = typeof(a) === typeof(b) &&
         @test_throws "field w does not stack: member 1 has axes (Base.OneTo(2),), member 2 has axes (Base.OneTo(3),)" StackedMove(
             [_StackToy(1, [1.0, 2.0]), _StackToy(2, [1.0, 2.0, 3.0])]
         )
-        @test_throws "field f does not stack: it is neither an array nor a number, so it must be equal in every member, but members 1 and 2 differ" StackedMove(
+        @test_throws "field f does not stack: it is a Bool or neither an array nor a number, so it must be equal in every member, but members 1 and 2 differ" StackedMove(
             [_StackToy(1, [1.0], adder(1.0)), _StackToy(2, [1.0], adder(2.0))]
         )
         @test_throws "field name does not stack" StackedMove([_NamedToy("a", 1), _NamedToy("b", 2)])

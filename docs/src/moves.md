@@ -109,11 +109,11 @@ using Random
 function run_chain(ms, tpost, x, rng; nwarmup, nsamples)
     for i in 1:nwarmup
         x = my_sampler_step(x)
-        x = ms(x, tpost, :warmup, rng; step = i, total = nwarmup, report = i % 100 == 0)
+        x = ms(x, tpost, rng; adapt = true, step = i, total = nwarmup, report = i % 100 == 0)
     end
     for i in 1:nsamples
         x = my_sampler_step(x)
-        x = ms(x, tpost, :sampling, rng)
+        x = ms(x, tpost, rng; adapt = false)
     end
     return x
 end

@@ -12,7 +12,7 @@ function _moves_toy_sky(θ, meta)
 end
 
 struct _SheetToy <: Comrade.AbstractMove end
-Comrade.step_distribution(::_SheetToy) = SymmetricDiscreteStep(rng -> rand(rng, (-1, 1)), -)
+Comrade.step_distribution(::_SheetToy) = SignStep()
 Comrade.move_name(::_SheetToy) = "sheet"
 Comrade.likelihood_invariant(::_SheetToy) = true
 function Comrade.propose(::_SheetToy, cv::CoordinateView, x, s)
@@ -335,11 +335,6 @@ Comrade.move_name(::_NotInvariant) = "not_invariant"
 Comrade.propose(w::_NotInvariant, cv::CoordinateView, x, u) = Comrade.propose(w.move, cv, x, u)
 Comrade.component_coords(w::_NotInvariant) = Comrade.component_coords(w.move)
 
-struct _TracedDiscrete <: Comrade.AbstractMove end
-Comrade.step_distribution(::_TracedDiscrete) = SymmetricDiscreteStep(rng -> 1, -)
-Comrade.move_name(::_TracedDiscrete) = "traced_discrete"
-Comrade.traceable(::_TracedDiscrete) = true
-
 mutable struct _MovesState
     position::Vector{Float64}
 end
@@ -374,64 +369,66 @@ end
     @testset "MoveSet" begin
         view = CoordinateView(post)
         fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
-        sheet = phase_sheet_moves(view, @optic(_.instrument.gp))[2]
+        sheet = phase_sheet_moves(view, @optic(_.instrument.gp))
         dir = mktempdir()
         ms = MoveSet(
             post, (fg, sheet); θ0 = θs[1], rounds = [5, 3], initial_scale = [0.05, nothing],
-            output = joinpath(dir, "moves.jls")
+            recorder = MoveCounts(; output = joinpath(dir, "moves.jls"))
         )
-        @test move_summary(ms)[1].τ ≈ 0.05
+        @test move_summary(ms)[1].τ == [0.05]
         tflat = asflat(post)
         x0 = Comrade.inverse(tflat, θs[1])
         @test move_seconds(ms) == 0
-        x1 = ms(copy(x0), tflat, :warmup, Random.Xoshiro(1); step = 10, total = 100)
+        x1 = ms(copy(x0), tflat, Random.Xoshiro(1); adapt = true, step = 10, total = 100)
         @test move_seconds(ms) > 0
         @test x1 != x0
         s = move_summary(ms)
-        @test [x.warmup.proposed for x in s] == [5, 3]
-        @test s[1].τ != 0.05 && isnothing(s[2].τ)
+        @test [x.warmup.proposed for x in s] == [5, 3 * length(sheet)]
+        @test s[2].members.warmup.proposed == fill(3, length(sheet))
+        @test sum(s[2].members.warmup.accepted) == s[2].warmup.accepted
+        @test s[1].τ != [0.05] && isnothing(s[2].τ)
         @test Comrade.deserialize(joinpath(dir, "moves.jls"))[1].warmup == s[1].warmup
         # the likelihood is invariant under both moves
         @test Comrade.loglikelihood(post, transform(tflat, x1)) ≈ Comrade.loglikelihood(post, θs[1]) rtol = 1.0e-8
         # scales are frozen during sampling
         τ = s[1].τ
-        x2 = ms(x1, tflat, :sampling, Random.Xoshiro(2))
+        x2 = ms(x1, tflat, Random.Xoshiro(2); adapt = false)
         @test move_summary(ms)[1].τ == τ && move_summary(ms)[1].sampling.proposed == 5
-        x32 = ms(Float32.(x1), tflat, :sampling, Random.Xoshiro(2))
-        @test eltype(x32) == Float32 && x32 != Float32.(x1)
         # the hook form moves `state.position`; a warmup call logs only when `info.report` is
         # true or absent, with the acceptances of every call since the last table
         warm(k) = (; phase = :warmup, step = 10k, total = 100)
         st = _MovesState(copy(x2))
+        accepted() = sum(x -> x.warmup.accepted, move_summary(ms))
+        a0 = accepted()
         @test_logs ms(st, tflat, merge(warm(2), (; report = false)), Random.Xoshiro(3))
-        @test st.position != x2
+        @test (st.position != x2) == (accepted() > a0)
         @test_logs (:info, r"moves after warmup step 30/100 \(2 calls from step 20, .* s\)(.|\n)*flux_gain\s*│\s*\d+\s*│\s*10\s*│") ms(
             st, tflat, merge(warm(3), (; report = true)), Random.Xoshiro(4)
         )
+        @test st.position != x2
         @test_logs (:info, r"moves after warmup step 40/100 \(1 call, ") ms(st, tflat, warm(4), Random.Xoshiro(5))
-        @test_logs (:info, r"moves after warmup \(1 call, ") ms(st.position, tflat, :warmup, Random.Xoshiro(6))
-        # a call that accepts nothing returns its input
+        @test_logs (:info, r"moves after warmup \(1 call, ") ms(st.position, tflat, Random.Xoshiro(6); adapt = true)
+        # a call that accepts nothing leaves the position unchanged
         never = CompensatedMove(
             "never", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, x, x′, cv) -> v;
             logdet = (vb, x, x′, cv) -> -Inf
         )
-        @test MoveSet(post, (never,))(x0, tflat, :sampling, Random.Xoshiro(7)) === x0
+        @test MoveSet(post, (never,))(x0, tflat, Random.Xoshiro(7); adapt = false) == x0
 
         # StdNormal: invariant moves are accepted without the likelihood
         vs = CoordinateView(post, sp)
-        hm = chain_hyper_moves(vs, @optic(_.instrument.lg))[1]
+        hm = chain_hyper_moves(vs, @optic(_.instrument.lg))
         fgs = flux_gain_move(vs; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
         mss = MoveSet(post, (fgs, hm); space = sp, θ0 = θs[1], rounds = [4, 3])
-        @test all(mss.free)
         tstd = Comrade.transport_to(post, sp)
         ss = _MovesState(Comrade.inverse(tstd, θs[1]))
         for k in 1:5
             mss(ss, tstd, warm(k), Random.Xoshiro(20 + k))
         end
         sm = move_summary(mss)
-        @test [x.warmup.proposed for x in sm] == 5 .* [4, 3]
+        @test [x.warmup.proposed for x in sm] == 5 .* [4, 3 * length(hm)]
         @test all(x -> x.warmup.accepted > 0, sm)
-        @test sm[2].τ != 0.1
+        @test length(sm[2].τ) == length(hm) && all(!=(0.1), sm[2].τ)
         θe = transform(tstd, ss.position)
         @test Comrade.loglikelihood(post, θe) ≈ Comrade.loglikelihood(post, θs[1]) rtol = 1.0e-8
         @test θe.instrument.lg.hyperparams != θs[1].instrument.lg.hyperparams
@@ -439,13 +436,13 @@ end
             # The acceptance never reads the likelihood, so prior draws passed through the
             # MoveSet stay prior draws on the stepped hyperparameter coordinates.
             msp = MoveSet(post, (hm,); space = sp, rounds = 10, initial_scale = 1.0)
-            idx = [hm.shift]
+            idx = [m.shift for m in hm]
             prng = Random.Xoshiro(31)
             nd = 300
             moved = map(1:nd) do _
                 x = randn(prng, Comrade.dimension(tstd))
                 for _ in 1:3
-                    x = msp(x, tstd, :sampling, prng)
+                    x = msp(x, tstd, prng; adapt = false)
                 end
                 x[idx]
             end
@@ -454,10 +451,6 @@ end
             crit = Comrade._ks_critical(1.0e-3, length(idx), nd)
             @test all(i -> Comrade._ks_statistic(getindex.(moved, i), getindex.(fresh, i)) <= crit, eachindex(idx))
         end
-        # a move flagged invariant that changes the likelihood fails the audit
-        bad = CompensatedMove("bad", vs, @optic(_.sky.f1), @optic(_.instrument.lg), (vb, x, x′, cv) -> vb; likelihood_invariant = true)
-        msb = MoveSet(post, (bad,); space = sp, rounds = 20)
-        @test_throws "changed the likelihood" msb(Comrade.inverse(tstd, θs[1]), tstd, :warmup, Random.Xoshiro(1))
 
         @test_throws "the moves act in the StdNormal space but the sampler samples the flat space" MoveSet(post, (phase_sheet_moves(vs, @optic(_.instrument.gp))[2],); space = sp)(st, tflat, warm(1), rng)
         @test_throws "rounds has 1 entries for 2 moves" MoveSet(post, (fg, sheet); rounds = [1])
@@ -466,19 +459,16 @@ end
         @test_throws "target_accept must lie in (0, 1)" MoveSet(post, (fg,); target_accept = 1.0)
         @test_throws "move names must be distinct" MoveSet(post, (fg, fg))
         @test_throws "MoveSet needs at least one move" MoveSet(post, ())
-        @test_throws "unknown sampler phase" ms(st, tflat, (; phase = :burnin, step = 1, total = 1), rng)
-        @test_throws "unknown sampler phase" ms(x0, tflat, :burnin, rng)
-        @test_throws "is traceable but does not have a NormalStep" MoveSet(post, (_TracedDiscrete(),))
+        @test_throws "every move must be an AbstractMove or a StackedMove, got a Int64" MoveSet(post, (fg, 1))
 
-        # with the scale fixed (sampling), a traceable move gives the same chain as
-        # proposing one step at a time
-        rw(traceable) = CompensatedMove("f1_rw", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, x, x′, cv) -> v; traceable)
-        msf, msq = MoveSet(post, (rw(true),); rounds = 7), MoveSet(post, (rw(false),); rounds = 7)
+        # during sampling a call is `mh_steps` with the entry's scales and sweeps
+        rw = CompensatedMove("f1_rw", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, x, x′, cv) -> v)
+        msf = MoveSet(post, (rw,); rounds = 7)
         xf0 = Comrade.inverse(tflat, θs[2])
-        xf = msf(copy(xf0), tflat, :sampling, Random.Xoshiro(4))
-        xq = msq(copy(xf0), tflat, :sampling, Random.Xoshiro(4))
+        xf = msf(copy(xf0), tflat, Random.Xoshiro(4); adapt = false)
+        xq, sq = mh_steps(Random.Xoshiro(4), tflat, MHMoves(rw; τ = 0.1, n = 7), xf0)
         @test xf == xq && xf != xf0
-        @test only(move_summary(msf)).sampling == only(move_summary(msq)).sampling
+        @test only(move_summary(msf)).sampling.accepted == count(sq.accepted)
 
         lgonly = CompensatedMove("lg_only", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, x, x′, cv) -> v; likelihood_invariant = true)
         @test_throws "move lg_only changed the log-likelihood" MoveSet(post, (lgonly,); θ0 = θs[1])

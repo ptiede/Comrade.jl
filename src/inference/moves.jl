@@ -295,9 +295,9 @@ a product of parameters. `shift` and `block` are optics, such as `@optic _.sky.f
 
 Throws if `shift` or `block` is not in `view`, or if the shifted coordinate lies in `block`.
 """
-struct CompensatedMove{B, C, L} <: AbstractMove
+struct CompensatedMove{I, B, C, L} <: AbstractMove
     name::String
-    ishift::Int
+    ishift::I
     block::B
     compensate::C
     logdet::L

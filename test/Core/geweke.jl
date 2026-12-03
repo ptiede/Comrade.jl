@@ -115,11 +115,11 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         @testset "member $k" for k in (1, length(hm))
             @test _passes(check_move(hm[k], post, θs; space, rng, τ = 0.5, kw...))
         end
-        sheet = phase_sheet_moves(view, @optic(_.instrument.gp))[2]
+        sheet = phase_sheet_moves(view, @optic(_.instrument.gp))
         @test _passes(
             check_moveset(
                 MoveSet(
-                    post, (fg, sheet, hm[1]); space, rounds = [2, 1, 1],
+                    post, (fg, sheet, hm); space, rounds = [2, 1, 1],
                     initial_scale = [0.05, nothing, 0.5]
                 ); rng, kw...
             )
@@ -147,6 +147,6 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
             _Drift(fgs, 0.025), post, θs; space = sp, rng, τ = 0.05, rtol = Inf, kw...
         )
         liar = CompensatedMove("liar", vs, @optic(_.sky.f1), @optic(_.instrument.lg), (vb, x, x′, cv) -> vb; likelihood_invariant = true)
-        @test_throws "changed the likelihood" check_move(liar, post, θs; space = sp, rng, rtol = Inf, kw...)
+        @test_throws "the kernel of liar does not leave the posterior invariant" check_move(liar, post, θs; space = sp, rng, rtol = Inf, kw...)
     end
 end

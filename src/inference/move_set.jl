@@ -1,44 +1,15 @@
 # Running moves on a sampler's position: `MoveSet`, its statistics and its joint-distribution
 # test.
 
-export MoveSet, move_summary, move_seconds, check_moveset
+export MoveSet, MoveCounts, move_summary, move_seconds, check_moveset
 
 const _Counts = @NamedTuple{proposed::Vector{Int}, accepted::Vector{Int}}
 
-# The step scales and counts of one move. A plain move has one
-# member, a componentwise move one per component. `τ`
-# holds the step scale of each member, and is empty for a move without one.
-# `bystep[label]` is `[proposed, accepted]`.
-struct _MoveStats
-    τ::Vector{Float64}
-    target_accept::Float64
-    counts::@NamedTuple{warmup::_Counts, sampling::_Counts}
-    bystep::Dict{Any, Vector{Int}}
-end
-
-_MoveStats(d, τ, target) = _MoveStats(
-    fill(Float64(τ), _nscales(d)), target, _member_counts(max(_nscales(d), 1)), Dict{Any, Vector{Int}}()
-)
-
 _proposed_accepted(m) = (; proposed = zeros(Int, m), accepted = zeros(Int, m))
 _member_counts(m) = (; warmup = _proposed_accepted(m), sampling = _proposed_accepted(m))
+const _MemberCounts = typeof(_member_counts(0))
 
-# Count one step of member `k` in `st.counts[phase]` and, during warmup, adapt its scale.
-function adapt_member!(st::_MoveStats, k, logα, accepted, phase::Symbol)
-    phase in (:warmup, :sampling) || throw(ArgumentError("unknown sampler phase $(repr(phase))"))
-    c = st.counts[phase]
-    c.proposed[k] += 1
-    c.accepted[k] += accepted
-    (phase === :warmup && !isempty(st.τ)) &&
-        (st.τ[k] = _adapt(st.τ[k], _accept_prob(logα), st.target_accept, c.proposed[k]))
-    return st
-end
-
-_nscales(::NormalStep) = 1
-_nscales(d::ComponentwiseNormalStep) = d.n
-_nscales(d) = 0
-
-# Warmup calls since the last logged table: accepted proposals per move, the calls, their
+# Warmup calls since the last logged table: accepted proposals per entry, the calls, their
 # wall time, and the sampler step of the first of them.
 mutable struct _MoveTally
     accepted::Vector{Int}
@@ -50,83 +21,79 @@ _MoveTally(n) = _MoveTally(zeros(Int, n), 0, 0.0, nothing)
 
 """
     MoveSet(post::VLBIPosterior, moves; space = nothing, θ0 = nothing, rounds = 1,
-            initial_scale = 0.1, target_accept = 0.45, output = nothing,
+            initial_scale = 0.1, target_accept = 0.45, recorder = MoveCounts(),
             rng = Random.default_rng())
 
-A set of [`AbstractMove`](@ref)s in the latent space `space` of `post`, with their step scales
-and acceptance statistics.
+A list of [`AbstractMove`](@ref)s and [`StackedMove`](@ref)s in the latent space `space` of
+`post`, with their step scales. Each entry runs as an [`MHMoves`](@ref); a single move is a
+stack of one member.
 
-  - `rounds`: proposals of each move per call.
-  - `initial_scale`: the starting step scale of moves with a [`NormalStep`](@ref) or
-    [`ComponentwiseNormalStep`](@ref); ignored for other moves, whose entries may be
-    `nothing`.
+  - `rounds`: the sweeps of each entry per call; a sweep steps every member once.
+  - `initial_scale`: the starting step scale of every member of an entry with a
+    [`NormalStep`](@ref); ignored for a [`SignStep`](@ref), whose entries may be `nothing`.
   - `target_accept`: the acceptance rate the step scales adapt toward during warmup.
-  - `θ0`: a parameter point. If given, construction checks there that every
-    [`likelihood_invariant`](@ref) move leaves the likelihood unchanged, and that the
-    components of every componentwise move are independent, with steps drawn from `rng`.
-  - `output`: a file path. If given, [`move_summary`](@ref) is serialized there after every
-    call.
+  - `θ0`: a parameter point. If given, construction checks there that every member of every
+    [`likelihood_invariant`](@ref) entry leaves the likelihood unchanged, with steps drawn
+    from `rng`.
+  - `recorder`: what records the statistics of each call (see [`MoveCounts`](@ref)).
 
-`rounds`, `initial_scale` and `target_accept` take one number for all moves or a vector with
-one value per move. A componentwise move must be [`likelihood_invariant`](@ref).
+`rounds`, `initial_scale` and `target_accept` take one value for all entries or a vector with
+one value per entry.
 
-    ms(x, tpost, phase, rng; step = nothing, total = nothing, report = true) -> x′
+    ms(x, tpost, rng; adapt::Bool, step = nothing, total = nothing, report = true) -> x′
 
-Run the moves on the latent point `x` of `tpost`, which must use the same space, in the
-sampler phase `phase` (`:warmup` or `:sampling`). Call it between the steps of any MCMC
-sampler. Returns `x` itself if no proposal was accepted. A proposal with a NaN acceptance
-ratio is rejected. During warmup the step scales adapt, and with `report` the call logs the
-acceptance rates and step scales since the last log, labeled with `step` out of `total`.
-Throws if an accepted
-[`likelihood_invariant`](@ref) move changed the likelihood.
+Run the entries in order on the latent point `x` of `tpost`, which must use the same space,
+each with [`mh_steps`](@ref). Call it between the steps of any MCMC sampler, with `adapt`
+during its warmup. A proposal with a NaN acceptance ratio is rejected. With `adapt`, the step
+scales adapt with [`adapt_scales!`](@ref). The recorder then records the call, with `adapt`,
+`step`, `total` and `report`.
+
+On a device position (Reactant), the call is one program, compiled at the first call, that
+draws from a device generator seeded from `rng`.
 
     ms(state, tpost, info::NamedTuple, rng) -> state
 
-The `between_chunks` hook of [`ReactantNUTS`](@ref): moves `state.position`, reading `phase`,
-`step`, `total` and `report` from `info`.
-
-The manual page "Writing and using moves" describes how proposals are accepted and run on
-the device.
+The `between_chunks` hook of [`ReactantNUTS`](@ref): moves `state.position`, adapting in the
+`:warmup` phase of `info` and reading `step`, `total` and `report` from it.
 """
-struct MoveSet{M <: Tuple, D <: Tuple, V <: CoordinateView}
-    moves::M
-    dists::D
+struct MoveSet{E <: Tuple, V <: CoordinateView, R}
+    entries::E
     view::V
-    rounds::Vector{Int}
-    initial_scale::Vector{Float64}
     target_accept::Vector{Float64}
-    stats::Vector{_MoveStats}
-    free::Vector{Bool}
-    output::Union{Nothing, String}
+    adapted::Vector{Int}
+    recorder::R
     compiled::Base.RefValue{Any}
-    seconds::Base.RefValue{Float64}
-    tally::_MoveTally
 end
 
-_per_move(v::Real, n, name) = fill(v, n)
+_per_move(v, n, name) = fill(v, n)
 function _per_move(v::AbstractVector, n, name)
     length(v) == n || throw(ArgumentError("$name has $(length(v)) entries for $n moves"))
     return collect(v)
 end
 
+_stacked(m::AbstractMove) = StackedMove((m,); name = move_name(m))
+_stacked(s::StackedMove) = s
+_stacked(m) = throw(ArgumentError("every move must be an AbstractMove or a StackedMove, got a $(typeof(m))"))
+
 function MoveSet(
         post::VLBIPosterior, moves; space = nothing, θ0 = nothing, rounds = 1,
-        initial_scale = 0.1, target_accept = 0.45, output = nothing,
+        initial_scale = 0.1, target_accept = 0.45, recorder = MoveCounts(),
         rng::AbstractRNG = Random.default_rng()
     )
-    moves = Tuple(moves)
-    isempty(moves) && throw(ArgumentError("MoveSet needs at least one move"))
-    all(m -> m isa AbstractMove, moves) ||
-        throw(ArgumentError("every move must be an AbstractMove"))
-    names = map(move_name, moves)
+    stacks = map(_stacked, Tuple(moves))
+    isempty(stacks) && throw(ArgumentError("MoveSet needs at least one move"))
+    names = map(move_name, stacks)
     allunique(names) || throw(ArgumentError("move names must be distinct, got $(collect(names))"))
-    dists = map(_step_distribution, moves)
-    for (m, d) in zip(moves, dists)
-        (traceable(m) && !(d isa NormalStep)) && throw(
-            ArgumentError("move $(move_name(m)) is traceable but does not have a NormalStep")
+    for s in stacks
+        d = step_distribution(s)
+        d isa Union{NormalStep, SignStep} || throw(
+            ArgumentError(
+                "the step distribution of move $(move_name(s)) is a $(typeof(d)), not a " *
+                    "NormalStep or SignStep"
+            )
         )
     end
-    n = length(moves)
+    n = length(stacks)
     r = _per_move(rounds, n, "rounds")
     all(>=(0), r) && any(>(0), r) ||
         throw(ArgumentError("rounds must be non-negative with at least one positive, got $r"))
@@ -134,36 +101,24 @@ function MoveSet(
     all(a -> 0 < a < 1, ta) ||
         throw(ArgumentError("target_accept must lie in (0, 1), got $ta"))
     τ0 = _per_move(initial_scale, n, "initial_scale")
-    scales = map(1:n) do j
-        _nscales(dists[j]) > 0 || return NaN
-        (τ0[j] isa Real && τ0[j] > 0) || throw(
-            ArgumentError("the initial_scale of move $(names[j]) must be positive, got $(τ0[j])")
+    entries = map(stacks, Tuple(r), Tuple(τ0)) do s, rj, τj
+        adapts_scale(step_distribution(s)) || return MHMoves(s; τ = NaN, n = rj)
+        (τj isa Real && τj > 0) || throw(
+            ArgumentError("the initial_scale of move $(move_name(s)) must be positive, got $τj")
         )
-        return Float64(τ0[j])
+        return MHMoves(s; τ = Float64(τj), n = rj)
     end
     view = CoordinateView(post, space)
-    free = [likelihood_invariant(m) for m in moves]
-    for j in 1:n
-        (dists[j] isa ComponentwiseNormalStep && !free[j]) && throw(
-            ArgumentError(
-                "move $(names[j]) is componentwise, which needs a move that leaves the " *
-                    "likelihood unchanged"
-            )
-        )
-    end
-    (any(free) && space isa PT.StdNormal) && _check_std_density(view)
+    invariant = filter(likelihood_invariant, stacks)
+    (!isempty(invariant) && space isa PT.StdNormal) && _check_std_density(view)
     if !isnothing(θ0)
         x0 = inverse(view.tbase, θ0)
-        for j in 1:n
-            step = _draw_step(dists[j], rng, scales[j])
-            likelihood_invariant(moves[j]) && _check_invariance(moves[j], view, x0; step)
-            dists[j] isa ComponentwiseNormalStep && _check_components(moves[j], view, x0, step)
+        for s in invariant, m in s
+            _check_invariance(m, view, x0; step = _draw_step(step_distribution(m), rng, 0.1))
         end
     end
     return MoveSet(
-        moves, dists, view, Int.(r), scales, Float64.(ta),
-        [_MoveStats(dists[j], scales[j], ta[j]) for j in 1:n], free,
-        isnothing(output) ? nothing : String(output), Ref{Any}(nothing), Ref(0.0), _MoveTally(n)
+        entries, view, Float64.(ta), zeros(Int, n), start_recording(recorder, entries), Ref{Any}(nothing)
     )
 end
 
@@ -206,114 +161,27 @@ function _check_invariance(
     return abs(l1 - l0)
 end
 
-# What a `MoveSet` keeps between calls for positions like `position`: nothing on the host, and
-# the compiled programs for a device position (Reactant extension).
-_compile_moves(ms::MoveSet, tpost, position) = (;)
+"""
+    sweep_moves(rng, tpost, entries, position) -> (position′, stats)
 
-# The operations a `MoveSet` call runs through, around `tpost` and the cached `c`, for a host
-# position; the Reactant extension defines the same set for a device position.
-# `fused(x, ℓ, order, steps, logu)` runs the traceable moves' steps of one call and returns
-# `(x, ℓ, logα, accepted)`.
-function _move_kernels(ms::MoveSet, c, tpost, position)
-    view = CoordinateView(tpost)
-    host_propose = (j, x, step) -> propose(ms.moves[j], view, x, step)
-    k = (;
-        load = p -> collect(Float64, vec(Array(p))),
-        logdensity = Base.Fix1(logdensityof, tpost),
-        prior_delta = (x, x′) -> _prior_delta(space(view), view.tbase, x, x′),
-        propose = host_propose,
-        host_propose,
-        view,
-        download = copy,
-        upload = (xh, x) -> xh,
-        store = _position_like,
-    )
-    tj = _traced_moves(ms)
-    return merge(k, (; fused = (args...) -> _fused_sequential(k, tj, ms.free, args...)))
-end
-_position_like(x, position) = copyto!(similar(position), x)
-
-_traced_moves(ms::MoveSet) = [j for j in eachindex(ms.moves) if traceable(ms.moves[j])]
-
-# One Metropolis–Hastings step: `propose_at(k, x, u)` from `x`, whose log density is `ℓ`,
-# accepted when `logu < log α` (so a NaN rejects). With `invariant`, the log density changes by
-# `prior_delta(x, x′)`. Returns the point and log density after the step, `log α`, and whether
-# it was accepted.
-function _mh_step(propose_at, invariant, logdensity, prior_delta, x, ℓ, k, u, logu)
-    x′, logdet = propose_at(k, x, u)
-    ℓ′ = invariant ? ℓ + prior_delta(x, x′) : logdensity(x′)
-    logα = ℓ′ - ℓ + logdet
-    accept = logu < logα
-    return ifelse(accept, x′, x), ifelse(accept, ℓ′, ℓ), logα, accept
-end
-
-# One step of move `j` with `step` from `x`, whose log density is `ℓ`, and the uniform
-# `logu`: the point and its log density after the step, `log α`, and whether it was accepted.
-_transition(k, free, j, x, ℓ, step, logu) =
-    _mh_step(k.propose, free, k.logdensity, k.prior_delta, x, ℓ, j, step, logu)
-
-# The traceable moves' steps of one call: step `s` is the step `steps[s]` of move
-# `tj[order[s]]`, with the uniform `logu[s]`.
-function _fused_sequential(k, tj, free, x, ℓ, order, steps, logu)
-    logα = similar(steps)
-    accepted = falses(length(steps))
-    for (s, c) in pairs(order)
-        j = tj[c]
-        x, ℓ, logα[s], accepted[s] = _transition(k, free[j], j, x, ℓ, steps[s], logu[s])
+The position after [`mh_steps`](@ref) of each `MHMoves` of `entries` in turn from `position`,
+a latent point of `tpost`, with the random numbers of `rng`, and the statistics of each entry.
+"""
+function sweep_moves(rng, tpost, entries, position)
+    # The moves act on a vector; a sampler may keep its position as a matrix (ReactantNUTS).
+    x, stats = foldl(entries; init = (vec(position), ())) do (x, stats), e
+        x′, s = mh_steps(rng, tpost, e, x)
+        return x′, (stats..., s)
     end
-    return x, ℓ, logα, accepted
+    return reshape(x, size(position)), stats
 end
 
-# The cache is keyed by `objectid(tpost)` rather than holding `tpost`, so a `MoveSet` kept
-# after sampling does not keep the sampler's posterior alive.
-function _kernels_for(ms::MoveSet, tpost, position)
-    c = ms.compiled[]
-    if isnothing(c) || c.key != objectid(tpost) || c.T !== typeof(position)
-        c = (; key = objectid(tpost), T = typeof(position), compiled = _compile_moves(ms, tpost, position))
-        ms.compiled[] = c
-    end
-    return _move_kernels(ms, c.compiled, tpost, position)
-end
-
-_count!(c, accepted) = (c[1] += 1; c[2] += accepted; c)
-
-# One round of the componentwise move `j` on the host: a step for every component, each
-# accepted in turn from the prior alone. Returns the point, its log density and the number of
-# components accepted.
-function _componentwise_round(ms::MoveSet, j, k, x, ℓ, phase, rng)
-    m = ms.moves[j]
-    st = ms.stats[j]
-    xh = k.download(x)
-    x′, logdet = k.host_propose(j, xh, _draw_step(ms.dists[j], rng, _step_scale(ms.dists[j], st)))
-    cs = component_coords(m)
-    view = ms.view
-    logα = zeros(length(cs))
-    accepted = falses(length(cs))
-    for (i, c) in pairs(cs)
-        xc = copy(xh)
-        xc[c] = x′[c]
-        Δ = _prior_delta(space(view), view.tbase, xh, xc)
-        a = Δ + logdet[i]
-        accepted[i] = log(rand(rng)) < a
-        logα[i] = a
-        if accepted[i]
-            xh = xc
-            ℓ += Δ
-        end
-    end
-    foreach(i -> adapt_member!(st, i, logα[i], accepted[i], phase), eachindex(cs))
-    return any(accepted) ? k.upload(xh, x) : x, ℓ, count(accepted)
-end
-
-function _record!(st::_MoveStats, phase::Symbol, logα, accepted::Bool, label)
-    isnothing(label) || _count!(get!(() -> [0, 0], st.bystep, label), accepted)
-    adapt_member!(st, 1, logα, accepted, phase)
-    return st
-end
+# `sweep_moves` of the entries of `ms`; the Reactant extension compiles it for a device position.
+move_position(ms::MoveSet, tpost, position, rng) = sweep_moves(rng, tpost, ms.entries, position)
 
 function (ms::MoveSet)(
-        position, tpost, phase::Symbol, rng::AbstractRNG;
-        step = nothing, total = nothing, report::Bool = true
+        position, tpost, rng::AbstractRNG;
+        adapt::Bool, step = nothing, total = nothing, report::Bool = true
     )
     want = space(ms.view)
     have = _node_space(PT.transport_node(tpost.transform))
@@ -323,81 +191,77 @@ function (ms::MoveSet)(
                 "$(_space_name(have)) space"
         )
     )
-    phase in (:warmup, :sampling) || throw(ArgumentError("unknown sampler phase $(repr(phase))"))
     t0 = Base.time()
-    k = _kernels_for(ms, tpost, position)
-    x = k.load(position)
-    ℓ = k.logdensity(x)
-    isfinite(ℓ) || error("the log density at the sampler's position is $ℓ before the moves")
-    nacc = zeros(Int, length(ms.moves))
-    tj = _traced_moves(ms)
-    if !isempty(tj)
-        order, steps, logu = Int[], Float64[], Float64[]
-        for r in 1:maximum(ms.rounds[tj]), (c, j) in pairs(tj)
-            r <= ms.rounds[j] || continue
-            push!(order, c)
-            push!(steps, _draw_step(ms.dists[j], rng, _step_scale(ms.dists[j], ms.stats[j])))
-            push!(logu, log(rand(rng)))
-        end
-        x, ℓ, logα, accepted = k.fused(x, ℓ, order, steps, logu)
-        for (s, c) in pairs(order)
-            j = tj[c]
-            label = step_label(ms.moves[j], steps[s])
-            _record!(ms.stats[j], phase, logα[s], accepted[s], label)
-            nacc[j] += accepted[s]
+    moved, device_stats = move_position(ms, tpost, position, rng)
+    stats = map(s -> map(Array, s), device_stats)
+    if adapt
+        for (j, e) in enumerate(ms.entries)
+            adapt_scales!(e, stats[j], ms.adapted[j]; target_accept = ms.target_accept[j])
+            ms.adapted[j] += e.n
         end
     end
-    for r in 1:maximum(ms.rounds), (j, m) in enumerate(ms.moves)
-        (r <= ms.rounds[j] && !(j in tj)) || continue
-        d = ms.dists[j]
-        st = ms.stats[j]
-        if d isa ComponentwiseNormalStep
-            x, ℓ, a = _componentwise_round(ms, j, k, x, ℓ, phase, rng)
-            nacc[j] += a
-            continue
-        end
-        s = _draw_step(d, rng, _step_scale(d, st))
-        x, ℓ, logα, accepted = _transition(k, ms.free[j], j, x, ℓ, s, log(rand(rng)))
-        _record!(st, phase, logα, accepted, step_label(m, s))
-        nacc[j] += accepted
-    end
-    changed = [move_name(m) for (j, m) in enumerate(ms.moves) if ms.free[j] && nacc[j] > 0]
-    if !isempty(changed)
-        ℓfull = k.logdensity(x)
-        # Tight: a likelihood change under this tolerance is accepted as if it were none.
-        abs(ℓfull - ℓ) <= 1.0e-9 * (abs(ℓfull) + 1) || error(
-            "the log density after the moves is $ℓfull, but accepting them without the " *
-                "likelihood gave $ℓ: one of the accepted moves " *
-                "($(join(changed, ", "))) " *
-                "changed the likelihood"
-        )
-    end
-    isnothing(ms.output) || serialize(ms.output, move_summary(ms))
-    moved = any(>(0), nacc) ? k.store(x, position) : position
-    dt = Base.time() - t0
-    ms.seconds[] += dt
-    phase === :warmup && _log_warmup_moves!(ms, nacc, dt, step, total, report)
+    record!(ms.recorder, ms, stats, (; adapt, step, total, report, seconds = Base.time() - t0))
     return moved
 end
 
 function (ms::MoveSet)(state, tpost, info::NamedTuple, rng::AbstractRNG)
-    x = state.position
-    x′ = ms(
-        x, tpost, info.phase, rng;
+    state.position = ms(
+        state.position, tpost, rng; adapt = info.phase === :warmup,
         step = get(info, :step, nothing), total = get(info, :total, nothing),
         report = get(info, :report, true)
     )
-    x′ === x || (state.position = x′)
     return state
 end
 
-function _log_warmup_moves!(ms::MoveSet, nacc, dt, step, total, report)
-    t = ms.tally
+"""
+    MoveCounts(; output = nothing)
+
+The default recorder of a [`MoveSet`](@ref): it counts the proposals and acceptances of each
+member of every entry, under `warmup` for adapting calls and `sampling` for the others, for
+[`move_summary`](@ref), and the wall time of the calls, for [`move_seconds`](@ref). An adapting
+call with `report` logs the acceptance rates and step scales of the adapting calls since the
+last log. With a file path `output`, it serializes
+`move_summary` there after every call.
+
+A recorder `r` of another type implements `record!(r, ms, stats, info)`, called after every
+call of `ms` with the statistics of each entry (see [`mh_steps`](@ref)) and `info`, which holds
+`adapt`, `step`, `total`, `report` and `seconds`; and optionally
+`start_recording(r, entries)`, which returns the recorder a `MoveSet` of `entries` keeps.
+"""
+struct MoveCounts
+    counts::Vector{_MemberCounts}
+    seconds::Base.RefValue{Float64}
+    tally::_MoveTally
+    output::Union{Nothing, String}
+end
+
+MoveCounts(; output = nothing) =
+    MoveCounts(_MemberCounts[], Ref(0.0), _MoveTally(0), isnothing(output) ? nothing : String(output))
+
+start_recording(r, entries) = r
+start_recording(r::MoveCounts, entries) = MoveCounts(
+    [_member_counts(length(e.moves)) for e in entries], Ref(0.0), _MoveTally(length(entries)), r.output
+)
+
+function record!(r::MoveCounts, ms::MoveSet, stats, info)
+    for (c, e, s) in zip(r.counts, ms.entries, stats)
+        p = info.adapt ? c.warmup : c.sampling
+        p.proposed .+= e.n
+        p.accepted .+= vec(sum(s.accepted; dims = 2))
+    end
+    r.seconds[] += info.seconds
+    isnothing(r.output) || serialize(r.output, move_summary(ms))
+    info.adapt && _log_warmup_moves!(r.tally, ms, map(s -> count(s.accepted), stats), info)
+    return r
+end
+
+function _log_warmup_moves!(t::_MoveTally, ms::MoveSet, nacc, info)
+    (; step, total) = info
     t.calls == 0 && (t.first = step)
     t.accepted .+= nacc
     t.calls += 1
-    t.seconds += dt
-    report || return
+    t.seconds += info.seconds
+    info.report || return
     at = isnothing(step) ? "warmup" : "warmup step $step" * (isnothing(total) ? "" : "/$total")
     calls = t.calls == 1 ? "1 call" :
         isnothing(t.first) ? "$(t.calls) calls" : "$(t.calls) calls from step $(t.first)"
@@ -409,17 +273,14 @@ function _log_warmup_moves!(ms::MoveSet, nacc, dt, step, total, report)
     return
 end
 
-# One row per move: proposals accepted over `calls` calls, proposals made, the acceptance
-# rate, and the step scale (the geometric mean over components or members; blank for moves
-# without one).
+# One row per entry: proposals accepted over `calls` calls, proposals made, the acceptance
+# rate, and the step scale (the geometric mean over members; blank for a SignStep).
 function _moves_table(ms::MoveSet, nacc, calls)
-    rows = map(enumerate(ms.moves)) do (j, m)
-        d = ms.dists[j]
-        st = ms.stats[j]
-        nprop = calls * (d isa ComponentwiseNormalStep ? ms.rounds[j] * d.n : ms.rounds[j])
-        τ = isempty(st.τ) ? nothing : exp(sum(log, st.τ) / length(st.τ))
+    rows = map(enumerate(ms.entries)) do (j, e)
+        nprop = calls * e.n * length(e.moves)
+        τ = adapts_scale(step_distribution(e.moves)) ? exp(sum(log, e.τ) / length(e.τ)) : nothing
         return [
-            move_name(m), string(nacc[j]), string(nprop),
+            move_name(e.moves), string(nacc[j]), string(nprop),
             @sprintf("%.0f%%", 100 * nacc[j] / nprop),
             isnothing(τ) ? "" : @sprintf("%.3g", τ),
         ]
@@ -434,45 +295,32 @@ end
 """
     move_seconds(ms::MoveSet) -> Float64
 
-The total wall time of the calls of `ms` so far, in seconds.
+The total wall time of the calls of `ms` so far, in seconds, from its [`MoveCounts`](@ref).
 """
-move_seconds(ms::MoveSet) = ms.seconds[]
+move_seconds(ms::MoveSet{<:Tuple, <:CoordinateView, MoveCounts}) = ms.recorder.seconds[]
 
 """
     move_summary(ms::MoveSet) -> Vector{NamedTuple}
 
-Statistics for each move: `name`; the current step scale `τ` (a vector for a componentwise
-move, `nothing` for a move without one); `rounds`; the `proposed` and `accepted` counts in
-`warmup` and `sampling`; and `bystep`, the counts per [`step_label`](@ref) (per
-[`component_label`](@ref) for a componentwise move) as `label => [proposed, accepted]`.
+Statistics for each entry of `ms`, from its [`MoveCounts`](@ref): `name`; `τ`, the current
+step scale of each member (`nothing` for a [`SignStep`](@ref)); `rounds`; the total
+`proposed` and `accepted` counts in `warmup` and `sampling`; and `members`, the same counts
+per member as vectors, under `warmup` and `sampling`.
 """
-function move_summary(ms::MoveSet)
-    return map(enumerate(ms.moves)) do (j, m)
-        st = ms.stats[j]
-        w, s = st.counts.warmup, st.counts.sampling
+function move_summary(ms::MoveSet{<:Tuple, <:CoordinateView, MoveCounts})
+    total(p) = (proposed = sum(p.proposed), accepted = sum(p.accepted))
+    return [
         (;
-            name = move_name(m),
-            τ = _step_scale(ms.dists[j], st),
-            rounds = ms.rounds[j],
-            warmup = (proposed = sum(w.proposed), accepted = sum(w.accepted)),
-            sampling = (proposed = sum(s.proposed), accepted = sum(s.accepted)),
-            bystep = _bystep(m, ms.dists[j], st),
-        )
-    end
+                name = move_name(e.moves),
+                τ = adapts_scale(step_distribution(e.moves)) ? copy(e.τ) : nothing,
+                rounds = e.n,
+                warmup = total(c.warmup),
+                sampling = total(c.sampling),
+                members = map(p -> map(copy, p), c),
+            )
+            for (e, c) in zip(ms.entries, ms.recorder.counts)
+    ]
 end
-
-function _bystep(m, ::ComponentwiseNormalStep, st)
-    w, s = st.counts.warmup, st.counts.sampling
-    return Dict{Any, Vector{Int}}(
-        component_label(m, i) => [w.proposed[i] + s.proposed[i], w.accepted[i] + s.accepted[i]]
-            for i in eachindex(st.τ)
-    )
-end
-_bystep(m, d, st) = copy(st.bystep)
-
-_step_scale(::NormalStep, st) = only(st.τ)
-_step_scale(::ComponentwiseNormalStep, st) = copy(st.τ)
-_step_scale(d, st) = nothing
 
 # The KS statistics and their critical value of Geweke's joint-distribution test of the
 # kernel of one call of `ms` (see `check_move`) on the latent coordinates `idx`, the
@@ -494,7 +342,7 @@ function _check_geweke(ms::MoveSet, idx, dirs, n, steps, ks_alpha, rng)
         py = with_data(θ)
         for t in 1:steps
             t > 1 && (py = with_data(transform(tbase, x)))
-            x = ms(x, TransformedVLBIPosterior(py, tbase.transform), :sampling, rng)
+            x = ms(x, TransformedVLBIPosterior(py, tbase.transform), rng; adapt = false)
         end
         return vcat(x[idx], dot.(dirs, Ref(x)), loglikelihood(py, transform(tbase, x)))
     end
@@ -506,26 +354,23 @@ function _check_geweke(ms::MoveSet, idx, dirs, n, steps, ks_alpha, rng)
     ks = [_ks_statistic(getindex.(moved, k), getindex.(fresh, k)) for k in eachindex(first(fresh))]
     crit = _ks_critical(ks_alpha, length(ks), n)
     all(<=(crit), ks) || error(
-        "the kernel of $(join(map(move_name, ms.moves), ", ")) does not leave the posterior " *
+        "the kernel of $(join(map(e -> move_name(e.moves), ms.entries), ", ")) does not leave the posterior " *
             "invariant: KS statistics $(round.(ks; digits = 3)) on coordinates $idx, " *
             "$(length(dirs)) move directions and the log-likelihood against a critical " *
             "value $(round(crit; digits = 3))"
     )
-    return ks, crit, [sum(st.counts.sampling.accepted) / sum(st.counts.sampling.proposed) for st in ms.stats]
+    return ks, crit, [sum(c.sampling.accepted) / sum(c.sampling.proposed) for c in ms.recorder.counts]
 end
-
-# `m` with its step distribution and step scale.
-_single_moves(m, d, st) = [(m, d, _step_scale(d, st))]
 
 """
     check_moveset(ms::MoveSet; ngeweke, geweke_steps = 10, rng = Random.default_rng(),
                   ncoords = 5, ks_alpha = 1e-3) -> NamedTuple
 
 Geweke's joint-distribution test (see [`check_move`](@ref)) of one call of `ms` at its current
-step scales, with `ngeweke` replicates of `geweke_steps` steps. It compares up to `ncoords`
-of the coordinates each move changes, and the position along
-each such move's direction. Returns `geweke`, `geweke_critical` and `geweke_accept` (one rate
-per move). Throws if a KS statistic exceeds its critical value.
+step scales, with `ngeweke` replicates of `geweke_steps` steps. For up to `ncoords` members of
+each entry, it compares up to `ncoords` of the coordinates the member changes and the position
+along the member's direction. Returns `geweke`, `geweke_critical` and `geweke_accept` (one
+rate per entry). Throws if a KS statistic exceeds its critical value.
 """
 function check_moveset(
         ms::MoveSet; ngeweke::Integer, geweke_steps::Integer = 10,
@@ -535,18 +380,17 @@ function check_moveset(
     view = ms.view
     post = view.tbase.lpost
     run = MoveSet(
-        post, ms.moves; space = space(view), rounds = ms.rounds,
-        initial_scale = ms.initial_scale, target_accept = ms.target_accept
+        post, map(e -> e.moves, ms.entries); space = space(view), rounds = [e.n for e in ms.entries],
+        target_accept = ms.target_accept
     )
-    for (a, b) in zip(run.stats, ms.stats)
-        a.τ .= b.τ
-    end
+    foreach((a, b) -> copyto!(a.τ, b.τ), run.entries, ms.entries)
     xs = prior_sample(rng, view.tbase, 10)
-    singles = reduce(vcat, [_single_moves(ms.moves[j], ms.dists[j], ms.stats[j]) for j in eachindex(ms.moves)])
-    moved = map(singles) do (m, d, τ)
-        changed, direction = _first_change(m, ms.view, d, xs, rng, τ)
-        return _spread(changed, ncoords), direction
-    end
+    moved = [
+        let (changed, direction) = _first_change(e.moves[k], view, step_distribution(e.moves), xs, rng, e.τ[k])
+                _spread(changed, ncoords), direction
+            end
+            for e in ms.entries for k in _spread(1:length(e.moves), ncoords)
+    ]
     idx = sort!(unique(reduce(vcat, first.(moved))))
     geweke, geweke_critical, geweke_accept =
         _check_geweke(run, idx, collect(last.(moved)), ngeweke, geweke_steps, ks_alpha, rng)

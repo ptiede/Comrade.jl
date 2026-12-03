@@ -215,118 +215,24 @@ function _run_between_chunks(hook, state, tpost, info, host_rng)
     return state
 end
 
-# `Comrade.MoveSet` on a device position: the log density is that of the device posterior,
-# the traceable moves of a call run as one program, and other moves propose on the host.
-function Comrade._compile_moves(ms::Comrade.MoveSet, tpost, position::Reactant.AbstractConcreteArray)
-    view = Comrade.CoordinateView(tpost)
-    zd = Reactant.to_rarray(collect(Float64, vec(Array(position))))
-    ld = Reactant.Compiler.compile((tb, x) -> logdensityof(tb, x), (tpost, zd))
-    # Distinct arguments: compiling with one array in both places traces them as one input.
-    sp = Comrade.space(view)
-    pd = Reactant.Compiler.compile((tb, x, x′) -> Comrade._prior_delta(sp, tb, x, x′), (tpost, zd, copy(zd)))
-    tj = Comrade._traced_moves(ms)
-    fused = isempty(tj) ? nothing : _compile_fused(ms, tj, tpost, zd)
-    return (; ld, pd, fused)
-end
-
-function Comrade._move_kernels(ms::Comrade.MoveSet, c, tpost, position::Reactant.AbstractConcreteArray)
-    host_propose = (j, xh, step) -> Comrade.propose(ms.moves[j], ms.view, xh, step)
-    function propose(j, x, step)
-        x′, r = host_propose(j, Array(x), step)
-        return Reactant.to_rarray(x′), r
+# `Comrade.MoveSet` on a device position: `sweep_moves` of its entries as one program,
+# compiled at the first call for each posterior and position type, drawing from a device
+# generator seeded from `rng`. The step scales and sweep counts are inputs, so adaptation does
+# not recompile it and the sweep loops are not unrolled. The cache holds `objectid(tpost)`
+# rather than `tpost`, so a `MoveSet` kept after sampling does not keep the posterior alive.
+function Comrade.move_position(ms::Comrade.MoveSet, tpost, position::Reactant.AbstractConcreteArray, rng::AbstractRNG)
+    drng = Reactant.ReactantRNG(Reactant.to_rarray(rand(rng, UInt64, 2)))
+    c = ms.compiled[]
+    if isnothing(c) || c.key != objectid(tpost) || c.T !== typeof(position)
+        moves = map(e -> Reactant.to_rarray(e.moves), ms.entries)
+        f = Reactant.Compiler.compile(Comrade.sweep_moves, (drng, tpost, device_entries(ms, moves), position))
+        c = ms.compiled[] = (; key = objectid(tpost), T = typeof(position), moves, f)
     end
-    function run_fused(x, ℓ, order, steps, logu)
-        x, ℓd, logα, accepted = c.fused(
-            tpost, x, Reactant.ConcreteRNumber(ℓ), Reactant.to_rarray(order),
-            Reactant.to_rarray(steps), Reactant.to_rarray(logu)
-        )
-        return x, Float64(ℓd), Array(logα), Array(accepted) .> 0
-    end
-    return (;
-        load = p -> Reactant.to_rarray(collect(Float64, vec(Array(p)))),
-        logdensity = x -> Float64(c.ld(tpost, x)),
-        prior_delta = (x, x′) -> Float64(c.pd(tpost, x, x′)),
-        propose,
-        host_propose,
-        view = ms.view,
-        fused = run_fused,
-        download = Array,
-        upload = (xh, x) -> Reactant.to_rarray(xh),
-        store = (z, p) -> Reactant.to_rarray(reshape(convert(Array{eltype(p)}, Array(z)), size(p))),
-    )
+    return c.f(drng, tpost, device_entries(ms, c.moves), position)
 end
 
-# The move flags and step count are runtime arguments: as constants, the compiler unrolls the
-# step loop with one copy of the log density per step.
-function _compile_fused(ms, tj, tpost, zd)
-    moves = Tuple(ms.moves[tj])
-    free = Reactant.to_rarray(Float64.(ms.free[tj]))
-    n = sum(ms.rounds[tj])
-    nsteps = Reactant.ConcreteRNumber(n)
-    order = Reactant.to_rarray(ones(Int, n))
-    v = Reactant.to_rarray(zeros(n))
-    fused = Reactant.Compiler.compile(
-        (tp, x, ℓ, order, steps, logu, free, nsteps) ->
-        _fused_steps(Comrade.CoordinateView(tp), moves, free, nsteps, x, ℓ, order, steps, logu),
-        (tpost, zd, Reactant.ConcreteRNumber(0.0), order, v, copy(v), free, nsteps)
-    )
-    return (tp, x, ℓ, order, steps, logu) -> fused(tp, x, ℓ, order, steps, logu, free, nsteps)
-end
-
-# The traceable moves' steps of one call as a traced loop: step `s` is `steps[s]` of
-# `moves[order[s]]`, accepted when `logu[s] < log α` (so a NaN rejects). A move with
-# `free[c] > 0` is accepted from the prior alone. Returns the final point, its log density,
-# and each step's `log α` and acceptance (1 or 0).
-function _fused_steps(view, moves, free, nsteps, x, ℓ, order, steps, logu)
-    logα = zero(steps)
-    accepted = zero(steps)
-    @trace track_numbers = false for s in 1:nsteps
-        x, ℓ, logα, accepted = _fused_step(view, moves, free, s, x, ℓ, order, steps, logu, logα, accepted)
-    end
-    return x, ℓ, logα, accepted
-end
-
-function _fused_step(view, moves, free, s, x, ℓ, order, steps, logu, logα, accepted)
-    c = Comrade._rget(order, s)
-    x′, logdet = _propose_at(moves, c, x, Comrade._rget(steps, s), view)
-    @trace track_numbers = false if Comrade._rget(free, c) > 0
-        ℓ′ = ℓ + Comrade._prior_delta(Comrade.space(view), view.tbase, x, x′)
-    else
-        ℓ′ = logdensityof(view.tbase, x′)
-    end
-    a = ℓ′ - ℓ + logdet
-    accept = Comrade._rget(logu, s) < a
-    x = ifelse.(accept, x′, x)
-    ℓ = ifelse(accept, ℓ′, ℓ)
-    Comrade.ComradeBase.rsetindex!(logα, a, s)
-    Comrade.ComradeBase.rsetindex!(accepted, ifelse(accept, 1.0, 0.0), s)
-    return x, ℓ, logα, accepted
-end
-
-# The proposal of `moves[c]` and its log-determinant: one traced branch per move, in sequence
-# rather than nested, so tracing depth does not grow with the number of moves.
-function _propose_at(moves, c, x, u, view)
-    x′ = x
-    r = Reactant.promote_to(Reactant.TracedRNumber{Float64}, 0.0)
-    for k in eachindex(moves)
-        x′, r = _propose_if(moves[k], c == k, x, u, view, x′, r)
-    end
-    return x′, r
-end
-
-function _propose_if(m, hit, x, u, view, x′, r)
-    @trace track_numbers = false if hit
-        y, l = _uniform_propose(m, x, u, view)
-    else
-        y, l = x′, r
-    end
-    return y, l
-end
-
-# Every branch of a traced `if` must return the same types.
-function _uniform_propose(m, x, u, view)
-    x′, r = Comrade.propose(m, view, x, u)
-    return Reactant.promote_to(x, x′), Reactant.promote_to(Reactant.TracedRNumber{Float64}, r)
+device_entries(ms, moves) = map(ms.entries, moves) do e, m
+    Comrade.MHMoves(m, Reactant.to_rarray(e.τ), Reactant.ConcreteRNumber(e.n), e.nmax)
 end
 
 # ===========================================================================
