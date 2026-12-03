@@ -49,6 +49,7 @@ frequencies(a::SiteArray) = a.frequencies
 
 EnzymeRules.inactive(::(typeof(Base.size)), ::SiteArray) = nothing
 Base.parent(a::SiteArray) = getfield(a, :data)
+Accessors.set(a::SiteArray, ::typeof(parent), d) = SiteArray(d, a.times, a.frequencies, a.sites)
 Base.size(a::SiteArray) = size(parent(a))
 Base.IndexStyle(::Type{<:SiteArray{T, N, A}}) where {T, N, A} = Base.IndexStyle(A)
 Base.@propagate_inbounds Base.getindex(a::SiteArray, i::Int) = rgetindex(parent(a), i)

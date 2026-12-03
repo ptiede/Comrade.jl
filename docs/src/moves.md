@@ -44,8 +44,8 @@ leave the likelihood unchanged.
 
 ### Built-in moves
 
-Parameters are addressed by their path, a tuple of field names such as `(:sky, :f1)` or
-`(:instrument, :lg)`. A [`CoordinateView`](@ref) maps paths to latent coordinates in a
+Parameters are named by optics of field names, such as `@optic(_.sky.f1)` or
+`@optic(_.instrument.lg)`. A [`CoordinateView`](@ref) maps them to latent coordinates in a
 chosen space. Comrade provides these moves:
 
   - [`flux_gain_move`](@ref): trades a scalar flux parameter against the gain
@@ -68,9 +68,9 @@ using Comrade
 
 sp = StdNormal()
 view = CoordinateView(post, sp)
-fg = flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg))
+fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
 sheet = PhaseSheetMove(post, (:gp,); space = sp)
-hyper = chain_hyper_moves(view, (:instrument, :lg))
+hyper = chain_hyper_moves(view, @optic(_.instrument.lg))
 
 moves = (fg, sheet, hyper...)
 ms = MoveSet(
@@ -209,11 +209,11 @@ proposal must depend only on `uᵢ` and the coordinates of component `i`, so tha
 is accepted on its own. A componentwise move must be likelihood invariant.
 
 The argument `view` is a [`CoordinateView`](@ref) over the posterior being sampled; use it
-to read and write parameters by path:
+to read and write parameters, named by optics such as `@optic(_.sky.φ)`:
 
-  - [`coords`](@ref)`(view, path)`: the latent coordinates of a parameter;
-  - [`value`](@ref)`(view, x, path)`: its value at `x`;
-  - [`latent`](@ref)`(view, path, v)`: the latent coordinates that give it the value `v`.
+  - [`coords`](@ref)`(view, optic)`: the latent coordinates of a parameter;
+  - [`value`](@ref)`(view, x, optic)`: its value at `x`;
+  - [`latent`](@ref)`(view, optic, v)`: the latent coordinates that give it the value `v`.
 
 Any other data a move needs is stored in its fields.
 
@@ -237,9 +237,9 @@ Suppose the sky model depends on two parameters `a` and `b` only through their p
 ```julia
 view = CoordinateView(post, sp)
 ab = CompensatedMove(
-    "a_b", view, (:sky, :a), (:sky, :b),
-    (vb, x, x′, cv) -> vb * Comrade.value(cv, x, (:sky, :a)) /
-        Comrade.value(cv, x′, (:sky, :a));
+    "a_b", view, @optic(_.sky.a), @optic(_.sky.b),
+    (vb, x, x′, cv) -> vb * Comrade.value(cv, x, @optic(_.sky.a)) /
+        Comrade.value(cv, x′, @optic(_.sky.a));
     likelihood_invariant = true,
 )
 ```
@@ -258,8 +258,8 @@ unbounded prior such as a normal distribution, then shifts by `±2π` leave the 
 unchanged:
 
 ```julia
-struct PhaseWrap{P <: Tuple} <: Comrade.AbstractMove
-    path::P
+struct PhaseWrap{O} <: Comrade.AbstractMove
+    optic::O
 end
 
 Comrade.step_distribution(::PhaseWrap) = SymmetricDiscreteStep(rng -> rand(rng, (-1, 1)), -)
@@ -268,12 +268,12 @@ Comrade.likelihood_invariant(::PhaseWrap) = true
 
 function Comrade.propose(m::PhaseWrap, cv::CoordinateView, x, s)
     x′ = copy(x)
-    φ = Comrade.value(cv, x, m.path)
-    x′[Comrade.coords(cv, m.path)] = Comrade.latent(cv, m.path, φ + 2π * s)
+    φ = Comrade.value(cv, x, m.optic)
+    x′[Comrade.coords(cv, m.optic)] = Comrade.latent(cv, m.optic, φ + 2π * s)
     return x′, 0.0
 end
 
-move = PhaseWrap((:sky, :φ))
+move = PhaseWrap(@optic(_.sky.φ))
 ```
 
 The step `s = ±1` is reversed by `-s`. For a normal prior the latent coordinate is an affine

@@ -220,7 +220,7 @@ end
 
     # MoveSet between NUTS chunks on a device position proposes every round
     rwmove = CompensatedMove(
-        "f1_rw", CoordinateView(post_cpu, sp), (:sky, :f1), (:sky, :f2), (v, x, x′, cv) -> v
+        "f1_rw", CoordinateView(post_cpu, sp), @optic(_.sky.f1), @optic(_.sky.f2), (v, x, x′, cv) -> v
     )
     ms = MoveSet(post_cpu, (rwmove,); space = sp, rounds = 4)
     mdir = mktempdir()
@@ -239,9 +239,9 @@ end
     mview = CoordinateView(post_cpu, sp)
     c = [1.0]
     scaled(v, x, x′, cv) = v * sum(c)
-    devmove = CompensatedMove("f1_dev", mview, (:sky, :f1), (:sky, :f2), scaled; traceable = true)
-    devmove2 = CompensatedMove("τ1_dev", mview, (:sky, :τ1), (:sky, :f2), scaled; traceable = true)
-    hostmove = CompensatedMove("ξ1_host", mview, (:sky, :ξ1), (:sky, :f2), scaled)
+    devmove = CompensatedMove("f1_dev", mview, @optic(_.sky.f1), @optic(_.sky.f2), scaled; traceable = true)
+    devmove2 = CompensatedMove("τ1_dev", mview, @optic(_.sky.τ1), @optic(_.sky.f2), scaled; traceable = true)
+    hostmove = CompensatedMove("ξ1_host", mview, @optic(_.sky.ξ1), @optic(_.sky.f2), scaled)
     @test Comrade.traceable(devmove) && !Comrade.traceable(hostmove)
     dmoves, drounds = (devmove, devmove2, hostmove), [6, 3, 4]
     thost = Comrade.transport_to(post_cpu, sp)
@@ -264,8 +264,8 @@ end
     post_u = VLBIPosterior(SkyModel(test_model, merge(gprior, (u = VLBIGaussian(0.0, 1.0), w = VLBIGaussian(0.0, 1.0))), g), vis; admode = nothing)
     uview = CoordinateView(post_u, sp)
     keep(v, x, x′, cv) = v
-    umove = CompensatedMove("u_dev", uview, (:sky, :u), (:sky, :f2), keep; likelihood_invariant = true, traceable = true)
-    wmove = CompensatedMove("w_host", uview, (:sky, :w), (:sky, :f2), keep; likelihood_invariant = true)
+    umove = CompensatedMove("u_dev", uview, @optic(_.sky.u), @optic(_.sky.f2), keep; likelihood_invariant = true, traceable = true)
+    wmove = CompensatedMove("w_host", uview, @optic(_.sky.w), @optic(_.sky.f2), keep; likelihood_invariant = true)
     tdev_u = Comrade.transport_to(Comrade.prepare_device(post_u, ReactantEx()), sp)
     thost_u = Comrade.transport_to(post_u, sp)
     xu = Comrade.inverse(thost_u, prior_sample(Random.Xoshiro(4), post_u))

@@ -3,15 +3,15 @@
 # correctness.
 
 export CoordinateView, AbstractMove, NormalStep, SignStep, ComponentwiseNormalStep, SymmetricDiscreteStep,
-    CompensatedMove, check_move
+    CompensatedMove, check_move, @optic
 
 """
     CoordinateView(post::VLBIPosterior, space = nothing)
 
 The parameters of `post` in a latent space: the flat space of [`asflat`](@ref)
-(`space = nothing`) or `ProbabilityTransports.StdNormal()`. A parameter is named by its path,
-such as `(:sky, :σa)` or `(:instrument, :lg1)`, and is read and written with
-[`coords`](@ref), [`value`](@ref) and [`latent`](@ref). `view.tbase` is the transformed
+(`space = nothing`) or `ProbabilityTransports.StdNormal()`. A parameter is named by an optic
+of field names, such as `@optic _.sky.σa` or `@optic _.instrument.lg`, and is read and written
+with [`coords`](@ref), [`value`](@ref) and [`latent`](@ref). `view.tbase` is the transformed
 posterior.
 
     CoordinateView(tpost::TransformedVLBIPosterior)
@@ -47,39 +47,49 @@ _children(t) = nothing
 _node_dimension(t::PT.AbstractTransport) = PT.dimension(t)
 _node_dimension(t) = TV.dimension(t)
 
-# The node at `path` below `t` and the latent coordinates it consumes, for a `t` whose
-# coordinates start after `offset`.
+# The field names the optic `o` reads, outermost first: `(:instrument, :lg)` for
+# `@optic _.instrument.lg`.
+fieldpath(::PropertyLens{K}) where {K} = (K,)
+fieldpath(o::ComposedFunction) = (fieldpath(o.inner)..., fieldpath(o.outer)...)
+fieldpath(o) = throw(
+    ArgumentError("a parameter is named by an optic of field names, such as `@optic _.instrument.lg`; got $(repr(o))")
+)
+
+_opticstring(path) = join(("_", path...), ".")
+
+# The transform node of the parameter `o` and the latent coordinates it consumes.
+function locate(view::CoordinateView, o)
+    path = fieldpath(o)
+    return _locate_node(view.root, path, 0, path)
+end
+
 function _locate_node(t, path::Tuple, offset::Int, full::Tuple)
     isempty(path) && return t, (offset + 1):(offset + _node_dimension(t))
+    at = _opticstring(full[1:(length(full) - length(path))])
     children = _children(t)
     isnothing(children) && throw(
-        ArgumentError("no parameter at $(full): $(full[1:(length(full) - length(path))]) is a $(nameof(typeof(t))) leaf")
+        ArgumentError("no parameter $(_opticstring(full)): $at is a $(nameof(typeof(t))) leaf")
     )
     for k in keys(children)
         k == first(path) && return _locate_node(children[k], Base.tail(path), offset, full)
         offset += _node_dimension(children[k])
     end
-    throw(
-        ArgumentError(
-            "no parameter $(first(path)) at $(full[1:(length(full) - length(path))]); " *
-                "found $(collect(keys(children)))"
-        )
-    )
+    throw(ArgumentError("no parameter $(first(path)) in $at; found $(collect(keys(children)))"))
 end
 
 """
-    node(view::CoordinateView, path) -> transform node
+    node(view::CoordinateView, o) -> transform node
 
-The transform node of the parameter at `path`.
+The transform node of the parameter named by the optic `o`.
 """
-node(view::CoordinateView, path::Tuple) = first(_locate_node(view.root, path, 0, path))
+node(view::CoordinateView, o) = first(locate(view, o))
 
 """
-    coords(view::CoordinateView, path) -> UnitRange
+    coords(view::CoordinateView, o) -> UnitRange
 
-The latent coordinates of the parameter at `path`.
+The latent coordinates of the parameter named by the optic `o`.
 """
-coords(view::CoordinateView, path::Tuple) = last(_locate_node(view.root, path, 0, path))
+coords(view::CoordinateView, o) = last(locate(view, o))
 
 _block_value(t::PT.AbstractTransport, y) = PT.latent_pfwd(t, y)
 _block_value(t::TV.ScalarTransform, y) = TV.transform(t, _rget(y, firstindex(y)))
@@ -88,21 +98,21 @@ _block_latent(t::PT.AbstractTransport, v) = PT.latent_pback(t, v)
 _block_latent(t, v) = TV.inverse(t, v)
 
 """
-    value(view::CoordinateView, x, path)
+    value(view::CoordinateView, x, o)
 
-The value of the parameter at `path` at the latent point `x`.
+The value at the latent point `x` of the parameter named by the optic `o`.
 """
-function value(view::CoordinateView, x, path::Tuple)
-    t, r = _locate_node(view.root, path, 0, path)
+function value(view::CoordinateView, x, o)
+    t, r = locate(view, o)
     return _block_value(t, x[r])
 end
 
 """
-    latent(view::CoordinateView, path, v) -> Vector
+    latent(view::CoordinateView, o, v) -> Vector
 
-The latent coordinates of the parameter at `path` that give it the value `v`.
+The latent coordinates that give the parameter named by the optic `o` the value `v`.
 """
-latent(view::CoordinateView, path::Tuple, v) = _latent_vector(_block_latent(node(view, path), v))
+latent(view::CoordinateView, o, v) = _latent_vector(_block_latent(node(view, o), v))
 
 _latent_vector(y::Number) = [y]
 _latent_vector(y) = vec(y)
@@ -272,10 +282,10 @@ end
                     traceable = false)
 
 A [`NormalStep`](@ref) move that adds the step to the `index`-th latent coordinate of the
-parameter at path `shift`, and sets the parameter at path `block` to
+parameter `shift`, and sets the parameter `block` to
 `compensate(vb, x, x′, view)`. Here `vb` is the value of the block at `x`, and `x′` is `x` with
 only the shift applied. `compensate` keeps fixed something the likelihood depends on, such as
-a product of parameters.
+a product of parameters. `shift` and `block` are optics, such as `@optic _.sky.f1`.
 
   - `logdet(vb, x, x′, view)`: `log|det ∂x′/∂x|` of the whole move, given the complete
     proposal `x′`.
@@ -285,7 +295,7 @@ a product of parameters.
 
 Throws if `shift` or `block` is not in `view`, or if the shifted coordinate lies in `block`.
 """
-struct CompensatedMove{B <: Tuple, C, L} <: AbstractMove
+struct CompensatedMove{B, C, L} <: AbstractMove
     name::String
     ishift::Int
     block::B
@@ -296,17 +306,17 @@ struct CompensatedMove{B <: Tuple, C, L} <: AbstractMove
 end
 
 function CompensatedMove(
-        name::AbstractString, view::CoordinateView, shift::Tuple, block::Tuple, compensate;
+        name::AbstractString, view::CoordinateView, shift, block, compensate;
         index::Integer = 1, logdet = (vb, x, x′, view) -> 0.0, likelihood_invariant::Bool = false,
         traceable::Bool = false
     )
     rs = coords(view, shift)
     1 <= index <= length(rs) || throw(
-        ArgumentError("index $index is outside the $(length(rs)) latent coordinates of $shift")
+        ArgumentError("index $index is outside the $(length(rs)) latent coordinates of $(repr(shift))")
     )
     rb = coords(view, block)
     i = rs[index]
-    i in rb && throw(ArgumentError("the shifted coordinate of $shift lies in the block $block"))
+    i in rb && throw(ArgumentError("the shifted coordinate of $(repr(shift)) lies in the block $(repr(block))"))
     return CompensatedMove(String(name), i, block, compensate, logdet, likelihood_invariant, traceable)
 end
 
@@ -317,7 +327,7 @@ traceable(m::CompensatedMove) = m.traceable
 
 function propose(m::CompensatedMove, view::CoordinateView, x, u)
     x′ = _with_coordinate(x, m.ishift, _rget(x, m.ishift) + u)
-    t, rb = _locate_node(view.root, m.block, 0, m.block)
+    t, rb = locate(view, m.block)
     vb = _block_value(t, x[rb])
     x′[rb] = _latent_vector(_block_latent_like(t, m.compensate(vb, x, x′, view), x′))
     return x′, m.logdet(vb, x, x′, view)

@@ -113,8 +113,8 @@ end
     xd = Reactant.to_rarray(x0)
     nmax = 4
     @testset "$(Comrade.move_name(s))" for s in (
-            phase_sheet_moves(view, (:instrument, :gp)), chain_hyper_moves(view, (:instrument, :lg)),
-            StackedMove((flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg)),)),
+            phase_sheet_moves(view, @optic(_.instrument.gp)), chain_hyper_moves(view, @optic(_.instrument.lg)),
+            StackedMove((flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg)),)),
         )
         draws = Comrade.step_draws(s, Random.Xoshiro(2), fill(0.3, length(s)), nmax)
         sd, drawsd = Reactant.to_rarray(s), map(Reactant.to_rarray, draws)

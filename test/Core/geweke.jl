@@ -73,11 +73,11 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         θs = [prior_sample(rng, post) for _ in 1:2]
         view = CoordinateView(post, space)
         ab = CompensatedMove(
-            "a_b", view, (:sky, :a), (:sky, :b),
-            (vb, x, x′, cv) -> vb * Comrade.value(cv, x, (:sky, :a)) / Comrade.value(cv, x′, (:sky, :a));
+            "a_b", view, @optic(_.sky.a), @optic(_.sky.b),
+            (vb, x, x′, cv) -> vb * Comrade.value(cv, x, @optic(_.sky.a)) / Comrade.value(cv, x′, @optic(_.sky.a));
             likelihood_invariant = true
         )
-        rw(traceable) = CompensatedMove("a_rw", view, (:sky, :a), (:sky, :b), (vb, x, x′, cv) -> vb; traceable)
+        rw(traceable) = CompensatedMove("a_rw", view, @optic(_.sky.a), @optic(_.sky.b), (vb, x, x′, cv) -> vb; traceable)
         @test _passes(check_move(ab, post, θs; space, rng, τ = 0.3, kw...))
         @test _passes(check_move(rw(false), post, θs; space, rng, kw...))
         @test _passes(check_move(rw(true), post, θs; space, rng, kw...))
@@ -103,19 +103,19 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
     θs = [prior_sample(rng, post) for _ in 1:2]
     @testset "chain moves: $(Comrade._space_name(space))" for space in (nothing, sp)
         view = CoordinateView(post, space)
-        fg = flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg))
+        fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
         @test _passes(check_move(fg, post, θs; space, rng, kw...))
-        @test _passes(check_move(phase_sheet_moves(view, (:instrument, :gp))[2], post, θs; space, rng, kw...))
+        @test _passes(check_move(phase_sheet_moves(view, @optic(_.instrument.gp))[2], post, θs; space, rng, kw...))
     end
 
     @testset "chain hyperparameters and MoveSet: $(Comrade._space_name(space))" for space in (nothing, sp)
         view = CoordinateView(post, space)
-        fg = flux_gain_move(view; flux = (:sky, :f1), gains = (:instrument, :lg))
-        hm = chain_hyper_moves(view, (:instrument, :lg))
+        fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
+        hm = chain_hyper_moves(view, @optic(_.instrument.lg))
         @testset "member $k" for k in (1, length(hm))
             @test _passes(check_move(hm[k], post, θs; space, rng, τ = 0.5, kw...))
         end
-        sheet = phase_sheet_moves(view, (:instrument, :gp))[2]
+        sheet = phase_sheet_moves(view, @optic(_.instrument.gp))[2]
         @test _passes(
             check_moveset(
                 MoveSet(
@@ -126,14 +126,14 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         )
     end
     vs = CoordinateView(post, sp)
-    fgs = flux_gain_move(vs; flux = (:sky, :f1), gains = (:instrument, :lg))
-    hm = chain_hyper_moves(vs, (:instrument, :lg))
+    fgs = flux_gain_move(vs; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
+    hm = chain_hyper_moves(vs, @optic(_.instrument.lg))
     @test_throws "ngeweke must be positive" check_moveset(MoveSet(post, (fgs,); space = sp); ngeweke = 0)
 
     rpost = VLBIPosterior(_moves_gm_sky(), _geweke_sefd_instrument(), _moves_gm_data())
     rview = CoordinateView(rpost, sp)
     rθs = [prior_sample(rng, rpost) for _ in 1:2]
-    rhm = chain_hyper_moves(rview, (:instrument, :gp))
+    rhm = chain_hyper_moves(rview, @optic(_.instrument.gp))
     @testset "SEFD-referenced chain: member $k" for k in (1, length(rhm))
         m = rhm[k]
         @test _passes(check_move(m, rpost, rθs; space = sp, rng, τ = 0.5, kw...))
@@ -146,7 +146,7 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         @test_throws "does not leave the posterior invariant" check_move(
             _Drift(fgs, 0.025), post, θs; space = sp, rng, τ = 0.05, rtol = Inf, kw...
         )
-        liar = CompensatedMove("liar", vs, (:sky, :f1), (:instrument, :lg), (vb, x, x′, cv) -> vb; likelihood_invariant = true)
+        liar = CompensatedMove("liar", vs, @optic(_.sky.f1), @optic(_.instrument.lg), (vb, x, x′, cv) -> vb; likelihood_invariant = true)
         @test_throws "changed the likelihood" check_move(liar, post, θs; space = sp, rng, rtol = Inf, kw...)
     end
 end
