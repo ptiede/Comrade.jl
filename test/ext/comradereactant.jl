@@ -745,7 +745,7 @@ end
 
         static = SkyModel(test_model, test_prior(), spatialgrid(μas2rad(150.0), μas2rad(150.0), 12, 12))
         @testset "static image split by record" begin
-            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = InstrumentModel(G), admode = nothing), ShardLayout(mesh; Node = :d))
+            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = InstrumentModel(G), admode = nothing), ShardLayout(mesh; Rec = :d))
         end
 
         @testset "fixed component" begin
@@ -778,10 +778,10 @@ end
         @testset "self-calibration" begin
             selfcal = InstrumentModel(Jones((x, c) -> complex(exp(x.lg)); lg = ArrayPrior(g0)); selfcal = true)
             stdnormal = p -> transport_to(p, Comrade.PT.StdNormal())
-            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = selfcal, admode = nothing), ShardLayout(mesh; Node = :d); transport = stdnormal)
+            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = selfcal, admode = nothing), ShardLayout(mesh; Rec = :d); transport = stdnormal)
             check_matches_cpu(VLBIPosterior(vis; sky = planemodel(vis, 4), instrument = selfcal, admode = nothing), bytime; transport = stdnormal, rtol = 1.0e-9)
             nested = (; A = (; P = vis, Q = later(vis, 1)), B = later(vis, 2))
-            check_matches_cpu(VLBIPosterior(nested; sky = (; A = static, B = static), instrument = selfcal, admode = nothing), ShardLayout(mesh; Node = :d); transport = stdnormal)
+            check_matches_cpu(VLBIPosterior(nested; sky = (; A = static, B = static), instrument = selfcal, admode = nothing), ShardLayout(mesh; Rec = :d); transport = stdnormal)
         end
 
         @testset "errors" begin

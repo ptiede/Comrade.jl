@@ -184,7 +184,7 @@ function _placedual(g::VLBISkyModels.FourierDualDomain, ::ShardLayout, vis::Stru
     )
     alg = _devicealg(VLBISkyModels.algorithm(g), eltype(img))
     blocked = ComradeBase.executor(vis).layout
-    return todevice(VLBISkyModels.FourierDualDomain(img, host, alg), ShardLayout(blocked.mesh; Node = blocked.axes.Node))
+    return todevice(VLBISkyModels.FourierDualDomain(img, host, alg), ShardLayout(blocked.mesh; Rec = blocked.axes.Rec))
 end
 
 _tohost(c::Reactant.AbstractConcreteArray) = Array(c)
@@ -201,15 +201,15 @@ _points(host::Comrade.TableSkies, placed::Comrade.TableSkies, p) = map((h, s) ->
 # The components of a multi-component sky add their visibilities, so they must share points.
 function _points(host::Comrade.MultiSkyModel, placed::Comrade.MultiSkyModel, p)
     pts = map((h, s) -> _points(h, s, p), values(host.skymodels), values(placed.skymodels))
-    nodes = map(q -> _nodes(q.to), pts)
-    allequal(nodes) || throw(
+    records = map(q -> _records(q.to), pts)
+    allequal(records) || throw(
         ArgumentError("the components of a MultiSkyModel place their visibilities differently over the devices; give them image grids that the layout splits the same way")
     )
     return first(pts)
 end
 
-_nodes(d::StructuredDomain) = parent(DD.lookup(first(DD.dims(d))))
-_nodes(_) = nothing
+_records(d::StructuredDomain) = parent(DD.lookup(first(DD.dims(d))))
+_records(_) = nothing
 
 ## Instrument
 
