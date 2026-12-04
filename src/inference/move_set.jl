@@ -134,9 +134,13 @@ _latent_logprior(tb, x) = last(latent_pfwd_and_logdensity(tb.transform, x))
 function _check_std_density(view::CoordinateView; rtol::Real = 1.0e-8)
     tb = view.tbase
     rng = Random.Xoshiro(2)
-    d(x) = logdensityof(tb, x) - loglikelihood(tb.lpost, transform(tb, x)) + sum(abs2, x) / 2
-    d1, d2 = d(randn(rng, dimension(tb)) ./ 2), d(randn(rng, dimension(tb)) ./ 2)
-    abs(d1 - d2) <= rtol * (abs(d1) + 1) || error(
+    # The difference and the size of the log densities it is computed from.
+    function d(x)
+        lp, ll = logdensityof(tb, x), loglikelihood(tb.lpost, transform(tb, x))
+        return lp - ll + sum(abs2, x) / 2, abs(lp) + abs(ll)
+    end
+    (d1, s1), (d2, s2) = d(randn(rng, dimension(tb)) ./ 2), d(randn(rng, dimension(tb)) ./ 2)
+    abs(d1 - d2) <= rtol * (max(s1, s2) + 1) || error(
         "the StdNormal log density is not the log-likelihood plus log N(x; 0, I): their " *
             "difference changes by $(abs(d1 - d2)) between two points, so invariant moves " *
             "cannot be accepted without the likelihood"

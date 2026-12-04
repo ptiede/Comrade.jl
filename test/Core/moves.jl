@@ -461,6 +461,8 @@ end
             @test all(i -> Comrade._ks_statistic(getindex.(moved, i), getindex.(fresh, i)) <= crit, eachindex(idx))
         end
 
+        @test isnothing(Comrade._check_std_density(vs))
+        @test_throws "the StdNormal log density is not the log-likelihood plus log N(x; 0, I)" Comrade._check_std_density(CoordinateView(post, nothing))
         @test_throws "the moves act in the StdNormal space but the sampler samples the flat space" MoveSet(post, (phase_sheet_moves(vs, @optic(_.instrument.gp))[2],); space = sp)(st, tflat, warm(1), rng)
         @test_throws "rounds has 1 entries for 2 moves" MoveSet(post, (fg, sheet); rounds = [1])
         @test_throws "initial_scale has 3 entries for 2 moves" MoveSet(post, (fg, sheet); initial_scale = [0.1, 0.1, 0.1])
