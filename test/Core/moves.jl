@@ -26,6 +26,10 @@ struct _BadStep <: Comrade.AbstractMove end
 Comrade.step_distribution(::_BadStep) = :gaussian
 Comrade.move_name(::_BadStep) = "badstep"
 
+@testset "Comrade re-exports the sky-model modify" begin
+    @test Comrade.modify === VLBISkyModels.modify
+end
+
 @testset "moves" begin
     _, vis, _, _, _ = load_data()
     prior = (

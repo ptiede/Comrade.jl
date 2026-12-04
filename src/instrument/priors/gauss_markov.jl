@@ -1556,7 +1556,11 @@ function TV.transform_with(flag::TV.LogJacFlag, t::WhitenedHierarchicalTransform
 end
 
 function TV.inverse_at!(x::AbstractArray, index, t::WhitenedHierarchicalTransform, y::NamedTuple)
-    index = TV.inverse_at!(x, index, t.hnode, y.hyperparams)
+    # One slice write: TV writes each scalar with `setindex!`, which a traced `x` does not
+    # allow, and a loop over the hyperparameters would unroll when traced.
+    h = TV.inverse(t.hnode, y.hyperparams)
+    x[index:(index + length(h) - 1)] = h
+    index += length(h)
     return _whiten_specs_flat!(x, index, parent(y.params), _walk_units(t.dists, parent(y.params)), y.hyperparams)
 end
 

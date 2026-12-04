@@ -2,7 +2,7 @@ module Comrade
 
 using Adapt
 using AbstractMCMC
-using Accessors: Accessors, @optic, @set, PropertyLens, getproperties, modify, setproperties
+using Accessors: Accessors, @optic, @set, PropertyLens, getproperties, setproperties
 using ArgCheck: @argcheck
 import ConstructionBase
 using DensityInterface

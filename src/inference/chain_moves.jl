@@ -47,7 +47,7 @@ likelihood_invariant(::PhaseSheetMove) = true
 function propose(m::PhaseSheetMove, view::CoordinateView, x, u)
     t, r = locate(view, m.optic)
     v = _block_value(t, x[r])
-    v′ = modify(g -> g .+ (2π * u) .* m.mask, v, chain_values(v))
+    v′ = Accessors.modify(g -> g .+ (2π * u) .* m.mask, v, chain_values(v))
     x′ = copy(x)
     x′[r] = _latent_vector(_block_latent_like(t, v′, x))
     return x′, zero(eltype(x))
@@ -133,7 +133,7 @@ function propose(m::FluxGainMove, view::CoordinateView, x, u)
     c = log(_block_value(tf, x′[rf]) / _block_value(tf, x[rf])) / m.power
     tg, rg = locate(view, m.gains)
     g = _block_value(tg, x[rg])
-    g′ = modify(v -> v .- c, g, chain_values(g))
+    g′ = Accessors.modify(v -> v .- c, g, chain_values(g))
     x′[rg] = _latent_vector(_block_latent_like(tg, g′, x′))
     return x′, zero(eltype(x))
 end

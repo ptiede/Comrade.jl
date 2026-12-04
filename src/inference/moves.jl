@@ -119,7 +119,8 @@ _latent_vector(y) = vec(y)
 
 # `latent` of the block node `t`, allocated like `x` so a traced `x` gives a traced block.
 _block_latent_like(t::PT.AbstractTransport, v, x) = PT.latent_pback!(similar(x, PT.dimension(t)), t, v)
-_block_latent_like(t, v, x) = _block_latent(t, v)
+_block_latent_like(t, v, x) = TV.inverse!(similar(x, TV.dimension(t)), t, v)
+_block_latent_like(t::TV.ScalarTransform, v, x) = _block_latent(t, v)
 _block_latent_like(::TV.ArrayTransformation{TV.Identity}, v, x) = vec(v)
 
 # --- the move protocol ------------------------------------------------------------------
