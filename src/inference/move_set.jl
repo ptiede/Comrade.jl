@@ -1,7 +1,8 @@
 # Running moves on a sampler's position: `MoveSet`, its statistics and its joint-distribution
 # test.
 
-export MoveSet, MoveCounts, move_summary, move_seconds, check_moveset
+export MoveSet, MoveCounts, move_summary, move_seconds, check_moveset, update_moves!,
+    move_state, restore_moves!
 
 const _Counts = @NamedTuple{proposed::Vector{Int}, accepted::Vector{Int}}
 
@@ -192,16 +193,34 @@ function (ms::MoveSet)(
         )
     )
     t0 = Base.time()
-    moved, device_stats = move_position(ms, tpost, position, rng)
-    stats = map(s -> map(Array, s), device_stats)
+    moved, stats = move_position(ms, tpost, position, rng)
+    update_moves!(ms, stats; adapt, step, total, report, seconds = Base.time() - t0)
+    return moved
+end
+
+"""
+    update_moves!(ms::MoveSet, stats; adapt::Bool, step = nothing, total = nothing,
+                  report::Bool = true, seconds = 0.0) -> ms
+
+Take in the statistics `stats` of one call's moves of one position, one entry per entry of
+`ms` (see [`sweep_moves`](@ref)): with `adapt`, [`adapt_scales!`](@ref) of each entry and the
+count of its adapted sweeps; then the recorder's `record!`, with `step`, `total`, `report`
+and `seconds` in its `info`. A call of `ms` ends with it; a sampler that moves several
+chains with the entries of `ms` calls it once per chain.
+"""
+function update_moves!(
+        ms::MoveSet, stats; adapt::Bool, step = nothing, total = nothing, report::Bool = true,
+        seconds = 0.0
+    )
+    host = map(s -> map(Array, s), stats)
     if adapt
         for (j, e) in enumerate(ms.entries)
-            adapt_scales!(e, stats[j], ms.adapted[j]; target_accept = ms.target_accept[j])
+            adapt_scales!(e, host[j], ms.adapted[j]; target_accept = ms.target_accept[j])
             ms.adapted[j] += e.n
         end
     end
-    record!(ms.recorder, ms, stats, (; adapt, step, total, report, seconds = Base.time() - t0))
-    return moved
+    record!(ms.recorder, ms, host, (; adapt, step, total, report, seconds))
+    return ms
 end
 
 function (ms::MoveSet)(state, tpost, info::NamedTuple, rng::AbstractRNG)
@@ -320,6 +339,41 @@ function move_summary(ms::MoveSet{<:Tuple, <:CoordinateView, MoveCounts})
             )
             for (e, c) in zip(ms.entries, ms.recorder.counts)
     ]
+end
+
+"""
+    move_state(ms::MoveSet) -> NamedTuple
+
+What the calls of `ms` change, for [`restore_moves!`](@ref): the name and number of members
+of each entry, the step scales, the adapted sweeps and the counts of its
+[`MoveCounts`](@ref).
+"""
+move_state(ms::MoveSet{<:Tuple, <:CoordinateView, MoveCounts}) = (;
+    moves = _move_layout(ms), τ = [copy(e.τ) for e in ms.entries], adapted = copy(ms.adapted),
+    counts = deepcopy(ms.recorder.counts),
+)
+
+_move_layout(ms) = [move_name(e.moves) => length(e.moves) for e in ms.entries]
+
+"""
+    restore_moves!(ms::MoveSet, state) -> ms
+
+Set `ms` back to the [`move_state`](@ref) `state`. Throws, before changing `ms`, unless
+`state` holds entries of the same names and numbers of members.
+"""
+function restore_moves!(ms::MoveSet{<:Tuple, <:CoordinateView, MoveCounts}, state)
+    have = _move_layout(ms)
+    saved = hasproperty(state, :moves) ? state.moves : "of an unknown layout"
+    isequal(saved, have) ||
+        throw(ArgumentError("the move state holds the moves $saved; this MoveSet has $have"))
+    foreach((e, τ) -> copyto!(e.τ, τ), ms.entries, state.τ)
+    copyto!(ms.adapted, state.adapted)
+    foreach(ms.recorder.counts, state.counts) do c, saved
+        for phase in (:warmup, :sampling), k in (:proposed, :accepted)
+            copyto!(c[phase][k], saved[phase][k])
+        end
+    end
+    return ms
 end
 
 # The KS statistics and their critical value of Geweke's joint-distribution test of the

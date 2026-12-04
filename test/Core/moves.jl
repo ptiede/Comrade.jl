@@ -398,6 +398,11 @@ end
         τ = s[1].τ
         x2 = ms(x1, tflat, Random.Xoshiro(2); adapt = false)
         @test move_summary(ms)[1].τ == τ && move_summary(ms)[1].sampling.proposed == 5
+        saved, summary = move_state(ms), move_summary(ms)
+        ms(x2, tflat, Random.Xoshiro(8); adapt = false)
+        @test move_summary(ms)[1].sampling.proposed == 10
+        @test move_summary(restore_moves!(ms, saved)) == summary
+        @test_throws "the move state holds the moves [\"flux_gain\" => 1, \"phase_sheet[gp]\" => $(length(sheet))]; this MoveSet has [\"flux_gain\" => 1]" restore_moves!(MoveSet(post, (fg,)), saved)
         # the hook form moves `state.position`; a warmup call logs only when `info.report` is
         # true or absent, with the acceptances of every call since the last table
         warm(k) = (; phase = :warmup, step = 10k, total = 100)
