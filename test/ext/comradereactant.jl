@@ -638,13 +638,15 @@ end
         fgrad(x, tp) = Enzyme.gradient(
             Enzyme.set_runtime_activity(Enzyme.Reverse), Const(Base.Fix1(logdensityof, tp)), x
         )[1]
-        function check_matches_cpu(post_cpu, layout; transport = asflat, rtol = 1.0e-10)
+        # The device runs the NUFFT at its default tolerance; compare to the CPU at that tolerance.
+        nufft_rtol = ReactantNUFFTAlg(Float64).reltol
+        function check_matches_cpu(post_cpu, layout; transport = asflat)
             tcpu = transport(post_cpu)
             x0 = prior_sample(Random.Xoshiro(41), tcpu)
             tdev = transport(todevice(post_cpu, layout))
             xr = todevice(x0, tdev)
-            @test convert(Float64, @jit(logdensityof(tdev, xr))) ≈ logdensityof(tcpu, x0) rtol = rtol
-            @test convert(Vector{Float64}, @jit(fgrad(xr, tdev))) ≈ fgrad(x0, tcpu) rtol = 1.0e-8
+            @test convert(Float64, @jit(logdensityof(tdev, xr))) ≈ logdensityof(tcpu, x0) rtol = nufft_rtol
+            @test convert(Vector{Float64}, @jit(fgrad(xr, tdev))) ≈ fgrad(x0, tcpu) rtol = nufft_rtol
             return nothing
         end
 
@@ -700,10 +702,10 @@ end
             xr = todevice(x0, tdev)
             @test xr isa Reactant.AbstractConcreteArray
             @test tohost(xr, tdev) == x0
-            @test tohost(@jit(fgrad(xr, tdev)), tdev) ≈ fgrad(x0, tcpu) rtol = 1.0e-8
+            @test tohost(@jit(fgrad(xr, tdev)), tdev) ≈ fgrad(x0, tcpu) rtol = nufft_rtol
             θ = Comrade.transform(tcpu, x0)
             θr = todevice(θ, post)
-            @test convert(Float64, @jit(logdensityof(post, θr))) ≈ logdensityof(post_cpu, θ) rtol = 1.0e-10
+            @test convert(Float64, @jit(logdensityof(post, θr))) ≈ logdensityof(post_cpu, θ) rtol = nufft_rtol
             @test logdensityof(post_cpu, tohost(θr, post)) == logdensityof(post_cpu, θ)
             @test todevice(x0, tcpu) isa Reactant.AbstractConcreteArray
             @test_throws "got an array of length" todevice(x0[1:(end - 1)], tdev)
@@ -764,7 +766,7 @@ end
         # and very large χ² carry into the log density.
         @testset "closures" begin
             for c in (cphase, lcamp)
-                check_matches_cpu(VLBIPosterior(c; sky = planemodel(vis, 4; width = 8.0), admode = nothing), bytime; rtol = 1.0e-8)
+                check_matches_cpu(VLBIPosterior(c; sky = planemodel(vis, 4; width = 8.0), admode = nothing), bytime)
             end
             post = VLBIPosterior(cphase, lcamp; sky = planemodel(vis, 4; width = 8.0), admode = nothing)
             dev = todevice(post, Reactant.Sharding.NoSharding())
@@ -779,7 +781,7 @@ end
             selfcal = InstrumentModel(Jones((x, c) -> complex(exp(x.lg)); lg = ArrayPrior(g0)); selfcal = true)
             stdnormal = p -> transport_to(p, Comrade.PT.StdNormal())
             check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = selfcal, admode = nothing), ShardLayout(mesh; Rec = :d); transport = stdnormal)
-            check_matches_cpu(VLBIPosterior(vis; sky = planemodel(vis, 4), instrument = selfcal, admode = nothing), bytime; transport = stdnormal, rtol = 1.0e-9)
+            check_matches_cpu(VLBIPosterior(vis; sky = planemodel(vis, 4), instrument = selfcal, admode = nothing), bytime; transport = stdnormal)
             nested = (; A = (; P = vis, Q = later(vis, 1)), B = later(vis, 2))
             check_matches_cpu(VLBIPosterior(nested; sky = (; A = static, B = static), instrument = selfcal, admode = nothing), ShardLayout(mesh; Rec = :d); transport = stdnormal)
         end
