@@ -110,6 +110,14 @@ function build_sitemap(d::ArrayPrior, array)
                 push!(tf, (t, f))
             end
         end
+        missed = unique(filter(x -> !any(p -> x[1] ∈ p[1] && x[2] ∈ p[2], tf), collect(tfs)))
+        isempty(missed) || throw(
+            ArgumentError(
+                "site $s has data at $(length(missed)) (time, frequency) points that no " *
+                    "segment of its $(seg) segmentation covers, first at time " *
+                    "$(first(missed[1])) h and frequency $(last(missed[1])) Hz"
+            )
+        )
         return first.(tf), last.(tf)
     end
     tlists = first.(lists)

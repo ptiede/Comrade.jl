@@ -14,6 +14,7 @@ using Plots
 import TransformVariables as TV
 using VLBIImagePriors
 using JET
+using VLBIFiles
 
 ntequal(x::NamedTuple{N}, y::NamedTuple{N}) where {N} = map(_ntequal, (x), (y))
 ntequal(x, y) = false
@@ -777,6 +778,37 @@ end
         tt = Comrade.timestamps(TrackSeg(), arrayconfig(dvis))
         ti = Comrade.timestamps(IntegSeg(), arrayconfig(dvis))
         @test length(tt) < length(ts) ≤ length(ti)
+    end
+
+    @testset "ScanSeg covers both ends of every scan" begin
+        covered(arr) = (ts = Comrade.timestamps(ScanSeg(), arr); all(t -> count(s -> t ∈ s, ts) == 1, arr[:Ti]))
+        sitemap(arr) = Comrade.build_sitemap(ArrayPrior(IIDSitePrior(ScanSeg(), Normal())), arr)
+
+        # one record per scan: every scan has start == stop
+        single = arrayconfig(
+            extract_table(
+                VLBIFiles.load(VLBIFiles.UVData, joinpath(@__DIR__, "..", "..", "examples", "Data", "polarized_gaussian_all_corruptions.uvfits")),
+                Coherencies()
+            )
+        )
+        @test all(single.scans.start .== single.scans.stop)
+        @test covered(single)
+        @test length(sitemap(single).times) > 0
+
+        # unaveraged records: each scan's last record is at its stop
+        full = arrayconfig(
+            extract_table(VLBIFiles.load(VLBIFiles.UVData, joinpath(@__DIR__, "..", "test_data.uvfits")), Visibilities())
+        )
+        @test any(in(full.scans.stop), full[:Ti])
+        @test covered(full)
+
+        sc = full.scans
+        @test_throws "no segment of its ScanSeg() segmentation covers" sitemap(
+            Comrade.@set full.scans = StructArray((start = sc.start[2:end], stop = sc.stop[2:end]))
+        )
+        @test_throws "the scan table has touching or overlapping scans" Comrade.timestamps(
+            ScanSeg(), Comrade.@set full.scans = StructArray((start = sc.start, stop = [sc.start[2]; sc.stop[2:end]]))
+        )
     end
 
     @testset "IntegrationTime" begin

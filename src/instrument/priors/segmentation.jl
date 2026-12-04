@@ -27,7 +27,9 @@ struct TrackSeg <: TimeSegmentation end
 """
     $(TYPEDEF)
 
-Data segmentation such that the quantity is constant over a `scan`.
+Data segmentation such that the quantity is constant over a `scan`. A scan includes the
+records at its start and stop times, so a scan of one record is one segment. The array's
+scans must not touch or overlap.
 """
 struct ScanSeg <: TimeSegmentation end
 
@@ -49,14 +51,23 @@ given segmentation scheme `seg` and array configuration `array`.
 """
 function timestamps end
 
+# A scan holds the records from its `start` to its `stop`, both included; a single-record scan
+# has `start == stop`. Each segment is the scan widened by `δ` on both sides, so both ends lie
+# inside the half-open `IntegrationTime` despite round-off, and no two segments overlap.
+# Repeated scans (one per band in multi-frequency data) give one segment.
 function timestamps(::ScanSeg, array)
-    st = array.scans
-    mjd = array.mjd
-    # Shift the central time to the middle of the scan
-    dt = (st.stop .- st.start)
-    t0 = st.start .+ dt ./ 2
-
-    return IntegrationTime.(mjd, t0, dt)
+    scans = sort!(unique(zip(array.scans.start, array.scans.stop)))
+    start, stop = first.(scans), last.(scans)
+    gaps = start[(begin + 1):end] .- stop[begin:(end - 1)]
+    k = findfirst(<=(0), gaps)
+    isnothing(k) || throw(
+        ArgumentError(
+            "the scan table has touching or overlapping scans: [$(start[k]), $(stop[k])] and " *
+                "[$(start[k + 1]), $(stop[k + 1])] (hours); ScanSeg needs a gap between scans"
+        )
+    )
+    δ = min(1 / 3600, minimum(gaps; init = Inf) / 4)
+    return IntegrationTime.(array.mjd, (start .+ stop) ./ 2, stop .- start .+ 2δ)
 end
 
 # getscan(scans, t) = findfirst(i->scans.start[i]≤t<scans.stop[i], 1:length(scans))
