@@ -376,6 +376,9 @@ The residuals of each data product in `post` at the parameter values `θ`: table
 kind (a [`VisTable`](@ref) or [`ClosureTable`](@ref)) whose measurements are the data minus the
 model. Closure phase residuals are wrapped to `(-π, π]`. A multi-field posterior gives the
 residuals of each field, keyed by field name.
+
+For a transformed posterior `tpost` (e.g. `asflat(post)`), the parameters are the latent
+point `x`, as for its log density: `residuals(tpost, x) == residuals(post, transform(tpost, x))`.
 """
 function residuals(post::VLBIPosterior, p)
     return _residuals(post.data, last(forward_model(post, p)))

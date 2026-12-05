@@ -36,6 +36,7 @@ function prior_sample(rng, tpost::TransformedVLBIPosterior)
 end
 
 dimension(post::TransformedVLBIPosterior) = dimension(post.transform)
+residuals(post::TransformedVLBIPosterior, x) = residuals(post.lpost, transform(post, x))
 
 
 _transport_to_post(post::VLBIPosterior, space) =
