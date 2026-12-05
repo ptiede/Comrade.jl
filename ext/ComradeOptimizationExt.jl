@@ -64,6 +64,15 @@ function Comrade.estimate_mode(
     (!isnothing(ub) & isnothing(lb)) && throw(ArgumentError("You specified upper bounds but not lower bounds. Please specify both or neither."))
 
     tpost = _transport_heuristic(post, opt, lb, transport_method)
+    if !SciMLBase.allowsbounds(opt)
+        isnothing(lb) || throw(ArgumentError("the optimizer $(nameof(typeof(opt))) does not support bounds, but `lb` and `ub` were given"))
+        Comrade._is_cube(tpost) && throw(
+            ArgumentError(
+                "the unit hypercube needs an optimizer that supports bounds, and $(nameof(typeof(opt))) " *
+                    "does not; use an unbounded space (e.g. the default `asflat`) or a bounded optimizer"
+            )
+        )
+    end
     f = OptimizationFunction(tpost)
 
     if isnothing(initial_params)
@@ -107,18 +116,12 @@ _transport_heuristic(tpost::Comrade.TransformedVLBIPosterior, opt, lb, ::Nothing
         elseif SciMLBase.requiresbounds(opt) && (isnothing(lb))
             throw(
                 ArgumentError(
-                    "You are using the $(show(opt)) optimizer which requires bounds, is high dimensional, and wants gradients.\n" *
+                    "You are using the $(nameof(typeof(opt))) optimizer which requires bounds, is high dimensional, and wants gradients.\n" *
                         "`asflat` is the best choice here but it requires you to manually specify the bounds.\n" *
                         "Please specify the bounds for the optimization problem."
                 )
             )
-        elseif !SciMLBase.requiresbounds(opt)
-            return asflat(post)
-        elseif !SciMLBase.allowsbounds(opt) && (!isnothing(lb))
-            @warn "You using the $(show(opt)) optimizer which does not allow bounds but you specified them. We are ignoring them."
-            return asflat(post)
         else
-            # Default to asflat since we require gradients and now bounds so things is the best option.
             return asflat(post)
         end
     else

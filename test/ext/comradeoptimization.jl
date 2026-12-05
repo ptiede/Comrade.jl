@@ -59,6 +59,13 @@ const Ahyper = Comrade.CubeTransport
         @test !isdefined(Comrade, :comrade_opt)
     end
 
+    @testset "bounds the optimizer cannot use" begin
+        adam = OptimizationOptimisers.Adam()
+        @test !Optimization.SciMLBase.allowsbounds(adam)
+        @test_throws "does not support bounds" estimate_mode(post, adam; initial_params = x0, lb = x0, ub = x0, maxiters = 1)
+        @test_throws "the unit hypercube needs an optimizer that supports bounds" estimate_mode(post, adam; initial_params = x0, transport_method = StdUniform(), maxiters = 1)
+    end
+
     xopt = xopt2.sky
     @test isapprox(xopt.f1 / xopt.f2, 2.0, atol = 1.0e-3)
     @test isapprox(xopt.σ1 * 2 * sqrt(2 * log(2)), μas2rad(40.0), rtol = 1.0e-3)
