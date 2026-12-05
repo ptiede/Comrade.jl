@@ -67,7 +67,7 @@ function Pigeons.sample_array(tpost::Comrade.TransformedVLBIPosterior, pt::Pigeo
         return s
     end
 
-    sts = (logdensity = samples[:, end, :] |> vec,)
+    sts = (logdensity = samples[:, end, :],)
 
     return Comrade.PosteriorSamples(tbl, sts; metadata = Dict(:sampler => :Pigeons, :post => tpost))
 end

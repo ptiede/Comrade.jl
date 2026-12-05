@@ -51,7 +51,7 @@ using StructArrays
         @test samplerinfo(PosteriorSamples(chain, nothing)) == Dict(:sampler => :unknown)
         @test typeof(ps)(postsamples(ps), samplerstats(ps), md) == ps
         @test_deprecated PosteriorSamples(chain, stats, md)
-        @test_throws "chain and stats must have the same length, got 4 and 3" PosteriorSamples(chain, stats[1:3])
+        @test_throws "chain and stats must have the same size, got (4,) and (3,)" PosteriorSamples(chain, stats[1:3])
     end
 
     @testset "resample_equal" begin
@@ -181,5 +181,25 @@ using StructArrays
         # Scan files the index does not count are not read.
         Comrade.appenddraws(out, draws(30:40)...)
         @test length(load_samples(dir)) == 12
+    end
+
+    @testset "copies carry the sampler statistics" begin
+        ps = PosteriorSamples([(; a = 1.0i) for i in 1:4], [(; lp = -1.0i) for i in 1:4]; metadata = Dict(:sampler => :test))
+        @test samplerstats(copy(ps)).lp == [-1.0, -2.0, -3.0, -4.0]
+        r = reverse(ps)
+        @test postsamples(r).a == [4.0, 3.0, 2.0, 1.0]
+        @test samplerstats(r).lp == [-4.0, -3.0, -2.0, -1.0]
+        @test samplerinfo(r)[:sampler] === :test
+        pm = permutedims(hcat(ps, ps))
+        @test size(pm) == (2, 4)
+        @test samplerstats(pm).lp[2, 3] == -3.0
+        a = map(x -> x.a, ps)
+        @test a == [1.0, 2.0, 3.0, 4.0]
+        @test !(a isa PosteriorSamples)
+        @test_throws "setindex! not defined" (ps[1] = (; a = 0.0))
+
+        chains = hcat([(; a = 1.0i) for i in 1:3], [(; a = 2.0i) for i in 1:3])
+        @test_throws "same size" PosteriorSamples(chains, (; lp = randn(6)))
+        @test length(PosteriorSamples(chains, (; lp = randn(3, 2)))[:, 1]) == 3
     end
 end

@@ -482,7 +482,7 @@ function move_summary(ms::MoveSet)
             rounds = ms.rounds[j],
             warmup = (proposed = st.counts[:warmup][1], accepted = st.counts[:warmup][2]),
             sampling = (proposed = st.counts[:sampling][1], accepted = st.counts[:sampling][2]),
-            bystep = copy(st.bystep),
+            bystep = Dict(k => copy(v) for (k, v) in st.bystep),
         )
     end
 end

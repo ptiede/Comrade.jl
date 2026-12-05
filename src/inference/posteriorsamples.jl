@@ -30,8 +30,8 @@ struct PosteriorSamples{T, N, C <: AbstractArray{T, N}, S, M} <: AbstractArray{T
     stats::S
     metadata::M
     function PosteriorSamples{T, N, C, S, M}(chain, stats, metadata) where {T, N, C, S, M}
-        stats isa AbstractArray && length(chain) != length(stats) &&
-            throw(ArgumentError("chain and stats must have the same length, got $(length(chain)) and $(length(stats))"))
+        stats isa AbstractArray && size(chain) != size(stats) &&
+            throw(ArgumentError("chain and stats must have the same size, got $(size(chain)) and $(size(stats))"))
         return new{T, N, C, S, M}(chain, stats, metadata)
     end
 end
@@ -74,9 +74,19 @@ end
 _select(::Nothing, I...) = nothing
 _select(stats, I...) = stats[I...]
 
-function Base.setindex!(s::PosteriorSamples, v, i::Int)
-    return setindex!(postsamples(s), v, i)
+_mapstats(f, ::Nothing) = nothing
+_mapstats(f, stats) = f(stats)
+
+Base.copy(s::PosteriorSamples) = PosteriorSamples(copy(postsamples(s)), _mapstats(copy, samplerstats(s)); metadata = samplerinfo(s))
+function Base.reverse(s::PosteriorSamples; dims = :)
+    st = _mapstats(x -> reverse(x; dims), samplerstats(s))
+    return PosteriorSamples(reverse(postsamples(s); dims), st; metadata = samplerinfo(s))
 end
+function Base.permutedims(s::PosteriorSamples, perm)
+    st = _mapstats(x -> permutedims(x, perm), samplerstats(s))
+    return PosteriorSamples(permutedims(postsamples(s), perm), st; metadata = samplerinfo(s))
+end
+Base.permutedims(s::PosteriorSamples{<:Any, 2}) = permutedims(s, (2, 1))
 
 const VecOrMatSamples = Union{PosteriorSamples{<:Any, 1}, PosteriorSamples{<:Any, 2}}
 Base.hcat(s::VecOrMatSamples, ss::VecOrMatSamples...) = _cat(hcat, s, ss...)
@@ -94,10 +104,8 @@ function _cat(f, ss::PosteriorSamples...)
 end
 
 
-function Base.similar(s::PosteriorSamples, ::Type{S}, dims::Dims) where {S}
-    isnothing(samplerstats(s)) && return PosteriorSamples(similar(postsamples(s), S, dims), nothing; metadata = samplerinfo(s))
-    return PosteriorSamples(similar(postsamples(s), S, dims), similar(samplerstats(s), dims); metadata = samplerinfo(s))
-end
+# New contents have no sampler statistics, so `map` and the like give a plain array.
+Base.similar(s::PosteriorSamples, ::Type{S}, dims::Dims) where {S} = similar(postsamples(s), S, dims)
 
 Base.IndexStyle(::Type{<:PosteriorSamples{T, N, C}}) where {T, N, C} = Base.IndexStyle(C)
 
