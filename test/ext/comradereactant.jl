@@ -580,6 +580,10 @@ end
     @testset "BrownianMotion FixedInit" begin
         check_matches_cpu(gmint_reactant_bm())
     end
+    @testset "BrownianMotion FixedInit, a unit with no free points" begin
+        lg = VLBIPosterior(vis_sm1; sky = skym, instrument = gmint_reactant_bm_nofree(), admode = nothing).prior.instrument.lg
+        @test any(u -> VLBIInstrumentModels._nfree(u) == 0, VLBIInstrumentModels.chaingroups(lg.dists))
+    end
     @testset "BrownianMotion FixedInit, a station in one scan ($(Comrade._space_name(space)))" for space in (nothing, Comrade.PT.StdNormal())
         check_matches_cpu(gmint_reactant_bm_nofree(); data = vis_sm1, space)
     end
