@@ -114,13 +114,18 @@ _block_latent_like(::TV.ArrayTransformation{TV.Identity}, v, x) = vec(v)
 Supertype of Metropolis–Hastings moves on the latent point of a posterior. A move implements
 [`propose`](@ref), [`step_distribution`](@ref) and [`move_name`](@ref), and may implement
 [`likelihood_invariant`](@ref), [`step_label`](@ref), [`component_label`](@ref),
-[`context_data`](@ref) and [`traceable`](@ref).
+[`context_data`](@ref) and [`traceable`](@ref). A move that stores latent coordinates defines
+`Comrade.movespace(m)`, the space of the [`CoordinateView`](@ref) they were taken from, so a
+[`MoveSet`](@ref) in another space throws.
 
 `propose` must not modify `x`. Proposing with the reverse step from the proposal must return
 to `x` with the opposite log-determinant.
 [`check_move`](@ref) tests a move.
 """
 abstract type AbstractMove end
+
+# The latent space of a move's coordinates (`nothing` for flat), or `missing` when unrecorded.
+movespace(::AbstractMove) = missing
 
 """
     NormalStep()
@@ -291,7 +296,7 @@ a product of parameters.
 
 Throws if `shift` or `block` is not in `view`, or if the shifted coordinate lies in `block`.
 """
-struct CompensatedMove{B <: Tuple, C, L, X <: NamedTuple} <: AbstractMove
+struct CompensatedMove{B <: Tuple, C, L, X <: NamedTuple, S} <: AbstractMove
     name::String
     ishift::Int
     block::B
@@ -300,6 +305,7 @@ struct CompensatedMove{B <: Tuple, C, L, X <: NamedTuple} <: AbstractMove
     likelihood_invariant::Bool
     context::X
     traceable::Bool
+    space::S
 end
 
 function CompensatedMove(
@@ -314,7 +320,7 @@ function CompensatedMove(
     rb = coords(view, block)
     i = rs[index]
     i in rb && throw(ArgumentError("the shifted coordinate of $shift lies in the block $block"))
-    return CompensatedMove(String(name), i, block, compensate, logdet, likelihood_invariant, context, traceable)
+    return CompensatedMove(String(name), i, block, compensate, logdet, likelihood_invariant, context, traceable, space(view))
 end
 
 step_distribution(::CompensatedMove) = NormalStep()
@@ -322,6 +328,7 @@ move_name(m::CompensatedMove) = m.name
 likelihood_invariant(m::CompensatedMove) = m.likelihood_invariant
 context_data(m::CompensatedMove, view) = m.context
 traceable(m::CompensatedMove) = m.traceable
+movespace(m::CompensatedMove) = m.space
 
 function propose(m::CompensatedMove, x, u, ctx)
     x′ = _with_coordinate(x, m.ishift, _rget(x, m.ishift) + u)

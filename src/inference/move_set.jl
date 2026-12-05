@@ -122,6 +122,15 @@ Base.@nospecializeinfer function MoveSet(
         return Float64(τ0[j])
     end
     view = CoordinateView(post, space)
+    for (m, nm) in zip(moves, names)
+        s = movespace(m)
+        ismissing(s) || isequal(s, Comrade.space(view)) || throw(
+            ArgumentError(
+                "move $nm was built in the $(_space_name(s)) space, but the MoveSet acts in the " *
+                    "$(_space_name(Comrade.space(view))) space; build its CoordinateView in the same space"
+            )
+        )
+    end
     ctx = move_context(view, moves)
     free = [likelihood_invariant(m) for m in moves]
     for j in 1:n

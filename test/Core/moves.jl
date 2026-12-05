@@ -307,6 +307,9 @@ end
         @test_throws "changed the likelihood" msb(Comrade.inverse(tstd, θs[1]), tstd, :warmup, Random.Xoshiro(1))
 
         @test_throws "the moves act in the StdNormal space but the sampler samples the flat space" MoveSet(post, (PhaseSheetMove(post, (:gp,); space = sp),); space = sp)(st, tflat, warm(1), rng)
+        @test_throws "move flux_gain was built in the flat space, but the MoveSet acts in the StdNormal space" MoveSet(post, (fg,); space = sp)
+        @test_throws "move phase_sheet was built in the StdNormal space, but the MoveSet acts in the flat space" MoveSet(post, (PhaseSheetMove(post, (:gp,); space = sp),))
+        @test_throws "built in the flat space" MoveSet(post, (first(chain_hyper_moves(CoordinateView(post), (:instrument, :lg))),); space = sp)
         @test_throws "rounds has 1 entries for 2 moves" MoveSet(post, (fg, sheet); rounds = [1])
         @test_throws "initial_scale has 3 entries for 2 moves" MoveSet(post, (fg, sheet); initial_scale = [0.1, 0.1, 0.1])
         @test_throws "the initial_scale of move flux_gain must be positive, got nothing" MoveSet(post, (fg, sheet); initial_scale = [nothing, 0.1])

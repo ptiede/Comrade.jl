@@ -37,11 +37,13 @@ log-determinant is 0.
 
 Throws if a term is not an instrument parameter, has no free point, or is a wrapped chain.
 """
-struct PhaseSheetMove <: AbstractMove
+struct PhaseSheetMove{S} <: AbstractMove
     paths::Vector{Tuple{Symbol, Symbol}}
     points::Vector{Tuple{Int, Symbol, Vector{Int}, Vector{Int}}}
     fixed::Vector{BitVector}
+    space::S
 end
+movespace(m::PhaseSheetMove) = m.space
 
 function PhaseSheetMove(post::VLBIPosterior, terms; space = nothing)
     view = CoordinateView(post, space)
@@ -61,7 +63,7 @@ function PhaseSheetMove(post::VLBIPosterior, terms; space = nothing)
         end
     end
     isempty(points) && throw(ArgumentError("the phase terms $(collect(terms)) have no free point"))
-    m = PhaseSheetMove(paths, points, fixed)
+    m = PhaseSheetMove(paths, points, fixed, Comrade.space(view))
     _check_real_line(m, view)
     return m
 end
@@ -150,14 +152,16 @@ the likelihood, stay the same. The log-determinant
 `log p(g | h′) − log p(g | h) + (‖z′‖² − ‖z‖²)/2` makes the acceptance that of the
 hyperparameter given the chain values.
 """
-struct ChainHyperMove{P <: Tuple, S} <: AbstractMove
+struct ChainHyperMove{P <: Tuple, S, L} <: AbstractMove
     name::String
     path::P
     stations::Vector{Symbol}
     hcoords::Vector{Int}
     innovations::Vector{Vector{Int}}
     specs::S
+    space::L
 end
+movespace(m::ChainHyperMove) = m.space
 
 step_distribution(m::ChainHyperMove) = ComponentwiseNormalStep(length(m.stations))
 move_name(m::ChainHyperMove) = m.name
@@ -251,6 +255,6 @@ function chain_hyper_moves(view::CoordinateView, path::Tuple)
             )
         end
         innovations = map(i -> reduce(vcat, blocks[i]; init = Int[]), ix)
-        return ChainHyperMove("chain_hyper[$tag.$f]", path, stations, hcoords, innovations, specs)
+        return ChainHyperMove("chain_hyper[$tag.$f]", path, stations, hcoords, innovations, specs, space(view))
     end
 end
