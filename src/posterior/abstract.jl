@@ -86,13 +86,6 @@ function prior_sample(rng, post::AbstractVLBIPosterior, dims...)
     end
 end
 
-"""
-    forward_model(d::AbstractVLBIPosterior, θ)
-
-Computes the forward model visibilities of the posterior `d` with parameters `θ`.
-Note these are the complex visiblities or the coherency matrices, not the actual
-data products observed.
-"""
 @inline function forward_model_map(D, d::AbstractVLBIPosterior, θ)
     img, vis = idealmaps(D, skymodel(d), θ)
     return img, apply_instrument(vis, instrumentmodel(d), _instrumentvalues(θ))
@@ -101,6 +94,14 @@ end
 # The instrument parameters of `θ`; an ideal instrument has none.
 _instrumentvalues(θ::NamedTuple) = haskey(θ, :instrument) ? θ.instrument : (;)
 
+"""
+    forward_model(d::AbstractVLBIPosterior, θ) -> (img, vis)
+
+The model of the posterior `d` at the parameters `θ`: the model image `img`, which image-domain
+data reduce (a scalar zero when `d` has none), and the model visibilities `vis` after the
+instrument, complex visibilities or coherency matrices rather than the observed data products.
+A multi-field posterior gives both keyed by field name.
+"""
 @inline function forward_model(d::AbstractVLBIPosterior, θ)
     return forward_model_map(datatype(typeof(d)), d, θ)
 end

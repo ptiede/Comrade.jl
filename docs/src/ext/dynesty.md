@@ -25,5 +25,5 @@ chain = dysample(post, smplr; dlogz=1.0)
 
 # Optionally resample the chain to create an equal weighted output
 using StatsBase
-equal_weight_chain = Comrade.resample_equal(samples, 10_000)
+equal_weight_chain = Comrade.resample_equal(chain, 10_000)
 ```

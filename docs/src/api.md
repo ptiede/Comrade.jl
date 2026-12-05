@@ -260,7 +260,7 @@ Comrade.rmap
 
 ```@docs
 Comrade.ObservedSkyModel
-Comrade.forward_model_map
+Comrade.forward_model
 
 ```
 

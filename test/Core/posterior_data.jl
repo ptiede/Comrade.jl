@@ -56,4 +56,14 @@
         @test !isdefined(Comrade, :Field)
         @test !isdefined(Comrade, :ParamLogDensity)
     end
+
+    @testset "show writes only to its io" begin
+        post = VLBIPosterior(vis; sky = skym, instrument = intm)
+        leaked = mktemp() do path, io
+            redirect_stdout(() -> sprint(show, MIME"text/plain"(), post), io)
+            flush(io)
+            read(path, String)
+        end
+        @test isempty(leaked)
+    end
 end
