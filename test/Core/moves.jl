@@ -420,7 +420,7 @@ end
         sheet = phase_sheet_moves(view, @optic(_.instrument.gp))
         dir = mktempdir()
         ms = MoveSet(
-            post, (fg, sheet); θ0 = θs[1], rounds = [5, 3], initial_scale = [0.05, nothing],
+            post, (fg, sheet); rounds = [5, 3], initial_scale = [0.05, nothing],
             recorder = MoveCounts(; output = joinpath(dir, "moves.jls"))
         )
         @test move_summary(ms)[1].τ == [0.05]
@@ -472,7 +472,7 @@ end
         vs = CoordinateView(post, sp)
         hm = chain_hyper_moves(vs, @optic(_.instrument.lg))
         fgs = flux_gain_move(vs; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
-        mss = MoveSet(post, (fgs, hm); space = sp, θ0 = θs[1], rounds = [4, 3])
+        mss = MoveSet(post, (fgs, hm); space = sp, rounds = [4, 3])
         tstd = Comrade.transport_to(post, sp)
         ss = _MovesState(Comrade.inverse(tstd, θs[1]))
         for k in 1:5
@@ -526,6 +526,6 @@ end
         @test only(move_summary(msf)).sampling.accepted == count(sq.accepted)
 
         lgonly = CompensatedMove("lg_only", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, old, new, read) -> v; likelihood_invariant = true)
-        @test_throws "move lg_only changed the log-likelihood" MoveSet(post, (lgonly,); θ0 = θs[1])
+        @test_throws "move lg_only changed the log-likelihood" check_move(lgonly, post, θs)
     end
 end

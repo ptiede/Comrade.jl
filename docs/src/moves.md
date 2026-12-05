@@ -4,6 +4,9 @@ CurrentModule = Comrade
 
 # Writing and using moves
 
+!!! warning "Experimental"
+    The move API is experimental. It may change, including removals, in minor releases.
+
 A move is a Metropolis–Hastings transition on the latent point of a posterior. A correct
 move leaves the posterior invariant, so it can be interleaved with the transitions of any
 MCMC sampler that also leaves the posterior invariant. Moves target directions that
@@ -16,52 +19,57 @@ against the chain values.
 A move acts on the base latent point `x` of the posterior, in one of two spaces:
 
   - the flat space of [`asflat`](@ref), or
-  - the standard normal space of [`transport_to`](@ref)`(post, StdNormal())`.
+  - the standard normal space of `transport_to(post, StdNormal())`.
 
-Given `x`, a move draws a step from its step distribution and proposes a point
-`x′ = propose(move, view, x, step)`. The proposal is accepted with probability `min(1, α)`,
+A move names the parameters it changes, as optics such as `@optic(_.sky.f1)`. Given `x`, a
+step `u` is drawn from the move's step distribution, and the move proposes new latent
+coordinates for those parameters, which give the proposal `x′`. The proposal is accepted
+with probability `min(1, α)`,
 
 ```math
 \log \alpha = \ell(x') - \ell(x) + \log\left|\det \frac{\partial x'}{\partial x}\right|,
 ```
 
 where ``\ell`` is the log density in the base space. This is a valid Metropolis–Hastings
-step when the reverse step returns `x′` to `x` and is drawn with the same probability as the
-forward step.
+step when the reverse step `-u` returns `x′` to `x` and is drawn with the same probability as
+`u`.
 
 In both spaces the log density is ``\ell(x) = \log p(y \mid T(x)) + \log \pi(x)``, where
 ``T`` maps the latent point to the model parameters and ``\pi`` is the prior density of the
-latent point. A move that leaves the likelihood unchanged ([`likelihood_invariant`](@ref)) is
-accepted using only the change in ``\log \pi`` and the log-determinant, without evaluating
-the likelihood. In the standard normal space ``\log \pi(x)`` is
-``-\lVert x \rVert^2/2`` up to a constant, which needs no evaluation of ``T``; in the flat space it is
-the prior density of ``T(x)`` times the Jacobian of ``T``. After a call that accepted such a
-move, [`MoveSet`](@ref) evaluates ``\ell`` once and throws an error if it differs from the
-value implied by the accepted moves. Moves with a [`ComponentwiseNormalStep`](@ref) must
-leave the likelihood unchanged.
+latent point. Only the prior terms that hold the changed parameters are evaluated for the
+change in ``\log \pi``. In the standard normal space ``\log \pi(x)`` is
+``-\lVert x \rVert^2/2`` up to a constant; in the flat space it is the prior density of
+``T(x)`` times the Jacobian of ``T``. A move that leaves the likelihood unchanged
+([`likelihood_invariant`](@ref)) is accepted from the change in ``\log \pi`` and the
+log-determinant alone, without evaluating the likelihood.
 
 ## Using moves
 
 ### Built-in moves
 
-Parameters are named by optics of field names, such as `@optic(_.sky.f1)` or
-`@optic(_.instrument.lg)`. A [`CoordinateView`](@ref) maps them to latent coordinates in a
-chosen space. Comrade provides these moves:
+A [`CoordinateView`](@ref) maps parameters, named by optics of field names such as
+`@optic(_.instrument.lg)`, to latent coordinates in a chosen space. Comrade provides these
+moves:
 
-  - [`flux_gain_move`](@ref): trades a scalar flux parameter against the gain
-    log-amplitudes, keeping `F · exp(power · g)` fixed;
+  - [`flux_gain_move`](@ref): a [`FluxGainMove`](@ref) that trades a scalar flux parameter
+    against the gain log-amplitudes, keeping `F · exp(power · g)` fixed;
   - [`phase_sheet_moves`](@ref): a stack of [`PhaseSheetMove`](@ref)s, each adding `±2π` to
     one site's path of a real-line Gauss–Markov phase chain, from a free point up to the next
     point the model fixes;
   - [`chain_hyper_moves`](@ref): a stack of [`ChainHyperMove`](@ref)s, one per fitted
     hyperparameter and site of a Gauss–Markov chain term, each updating the hyperparameter
     while keeping the chain values fixed;
-  - [`CompensatedMove`](@ref): a general random-walk move that shifts one latent coordinate
-    and recomputes a block of parameters to compensate (see [Writing a move](@ref)).
+  - [`CompensatedMove`](@ref): a random-walk move that shifts one latent coordinate of a
+    parameter and recomputes another parameter to compensate (see
+    [A compensated move](@ref)).
+
+The two stacks are [`StackedMove`](@ref)s: many moves of one type, stored together and
+stepped one after another (see [Stacked moves](@ref)).
 
 ### Building a `MoveSet`
 
-A [`MoveSet`](@ref) holds the moves, their step scales and their statistics:
+A [`MoveSet`](@ref) holds a list of moves and stacks, their step scales and their
+statistics:
 
 ```julia
 using Comrade
@@ -69,35 +77,33 @@ using Comrade
 sp = StdNormal()
 view = CoordinateView(post, sp)
 fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
-sheet = PhaseSheetMove(post, (:gp,); space = sp)
+sheet = phase_sheet_moves(view, @optic(_.instrument.gp))
 hyper = chain_hyper_moves(view, @optic(_.instrument.lg))
 
-moves = (fg, sheet, hyper...)
 ms = MoveSet(
-    post, moves; space = sp, θ0 = prior_sample(post),
-    rounds = [5; 3; fill(2, length(hyper))],
-    initial_scale = [0.05; nothing; fill(0.5, length(hyper))],
+    post, (fg, sheet, hyper); space = sp,
+    rounds = [5, 1, 2], initial_scale = [0.05, nothing, 0.5],
 )
 ```
 
-The options are per move. A number applies to every move and a vector gives one value per
-move.
+Each entry of the list, a single move or a stack, is called an entry below. A single move is
+an entry of one member. The options are per entry: a number applies to every entry and a
+vector gives one value per entry.
 
-  - `rounds`: proposals of each move per call.
-  - `initial_scale`: the starting step scale `τ` of moves with a [`NormalStep`](@ref) or
-    [`ComponentwiseNormalStep`](@ref). It is ignored for other moves, so their entries may be
-    `nothing`.
+  - `rounds`: the sweeps of each entry per call. A sweep steps every member of the entry
+    once, in order.
+  - `initial_scale`: the starting step scale `τ` of every member of an entry with a
+    [`NormalStep`](@ref). It is ignored for an entry with a [`SignStep`](@ref), whose value
+    may be `nothing`.
   - `target_accept`: the acceptance rate each step scale is adapted toward during warmup
     (default `0.45`).
-  - `θ0`: a constrained parameter point. If given, construction checks there that every move
-    flagged [`likelihood_invariant`](@ref) leaves the likelihood unchanged, and that the
-    components of every componentwise move are independent.
-  - `rng`: the random number generator for the steps of the `θ0` checks.
-  - `output`: a file path. If given, [`move_summary`](@ref) is serialized there after every
-    call.
+  - `recorder`: what records the statistics of each call; by default a
+    [`MoveCounts`](@ref) (see [Reading the statistics](@ref)).
 
-The moves, the `MoveSet`, and the sampler must all use the same latent space. A call
-throws an error otherwise.
+Entry names ([`move_name`](@ref)) must be distinct. The moves, the `MoveSet`, and the
+sampler must all use the same latent space; a call throws an error otherwise. A `MoveSet`
+does not check that its moves are correct: check each new move with [`check_move`](@ref)
+first (see [Checking a move](@ref)).
 
 ### With any sampler
 
@@ -122,17 +128,20 @@ tpost = transport_to(post, sp)
 x = run_chain(ms, tpost, prior_sample(tpost), Random.default_rng(); nwarmup = 1000, nsamples = 1000)
 ```
 
-`tpost` must sample in the space of the `MoveSet`. The call returns `x` itself when no
-proposal was accepted, and a new array otherwise; a sampler that caches the log density or
-gradient at `x` must recompute them when `x′ !== x`. Each call makes `rounds[j]` proposals of
-move `j`. Traceable moves run first, then the others, each group interleaved round by
-round.
+`tpost` must sample in the space of the `MoveSet`. Each call runs the entries in order, each
+for its `rounds` sweeps with [`mh_steps`](@ref), and returns a new array; a sampler that
+caches the log density or gradient at `x` must recompute them. A proposal with a NaN
+acceptance ratio is rejected.
 
-The phase controls adaptation. During `:warmup` the log step scale of each scaled move
-(and of each component of a componentwise move) follows a Robbins–Monro recursion toward
-`target_accept`. During `:sampling` the scales are fixed. A warmup call with `report = true`
-logs a table of acceptance rates and step scales over the calls since the last table,
-labeled with `step` out of `total`.
+With `adapt = true`, the log step scale of each member follows a Robbins–Monro recursion
+toward `target_accept` (see [`adapt_scales!`](@ref)); with `adapt = false` the scales are
+fixed. An adapting call with `report = true` (the default) logs a table of acceptance rates
+and step scales over the adapting calls since the last table, labeled with `step` out of
+`total`.
+
+A sampler that runs several chains can move each one with [`Comrade.sweep_moves`](@ref) on the
+entries of the `MoveSet` and pass the statistics of each to [`update_moves!`](@ref), which
+adapts the scales and records the call as a call of the `MoveSet` does.
 
 ### With `ReactantNUTS`
 
@@ -152,81 +161,111 @@ out = sample(
 Build the `MoveSet` from the host posterior `post`; `post_device` may be its device copy.
 The moves run after every warmup chunk (`warmup_chunk`, by default the `DiskStore` stride or
 `chunk_size`) and after every sampling chunk except the last, so the chunk length sets how
-often they run. The chain stores only the NUTS draws. When the moves change the position,
-the next chunk recomputes the gradient and keeps the step size, metric, and adaptation
-state.
+often they run. They adapt during warmup. The chain stores only the NUTS draws. When the
+moves change the position, the next chunk recomputes the gradient and keeps the step size,
+metric, and adaptation state.
 
-With a device position, moves that are [`traceable`](@ref) propose inside one compiled
-Reactant program per call, and the position stays on the device. Other moves propose on
-the host from a copy of the position, with a view over the host posterior the `MoveSet`
-was built from rather than the device posterior; their log density is evaluated on the
-device.
+With a device position, all entries run as one compiled Reactant program, built at the first
+call for each posterior and position type, and the position stays on the device. The
+program draws its random numbers from a device generator seeded from the host generator, so
+it takes different steps than a host call with the same seed. The step scales and sweep
+counts are inputs to the program, so adapting them does not recompile it. Every move must
+therefore compile with Reactant (see [Writing a move](@ref)).
 
 The method `ms(state, tpost, info, rng)` is the `between_chunks` form used by
-`ReactantNUTS`. It updates `state.position` and reads `phase`, `step`, `total`, and
-`report` from the `NamedTuple` `info`.
+`ReactantNUTS`. It updates `state.position`, adapts in the `:warmup` phase of `info`, and
+reads `step`, `total`, and `report` from it.
 
 ### Reading the statistics
 
 ```julia
 for s in move_summary(ms)
     rate = s.sampling.accepted / s.sampling.proposed
-    println(s.name, ": τ = ", s.τ, ", sampling acceptance = ", rate)
+    println(s.name, ": sampling acceptance = ", rate, ", step scales = ", s.τ)
 end
 move_seconds(ms)   # total wall time spent in the moves
 ```
 
-Each entry of [`move_summary`](@ref) has `name`, the current step scale `τ` (`nothing` for
-a move without one, a vector for a componentwise move), `rounds`, the `proposed` and
-`accepted` counts in `warmup` and `sampling`, and `bystep`, a dictionary of
-`label => [proposed, accepted]` keyed by [`step_label`](@ref) (or by
-[`component_label`](@ref) for a componentwise move).
+Each entry of [`move_summary`](@ref) has `name`, the current step scale of each member `τ`
+(`nothing` for a [`SignStep`](@ref) entry), `rounds`, the total `proposed` and `accepted`
+counts in `warmup` (adapting calls) and `sampling` (the others), and `members`, the same
+counts per member as vectors.
+
+These come from the default recorder, [`MoveCounts`](@ref). `MoveCounts(; output = path)`
+also serializes `move_summary` to `path` after every call. Another recorder type implements
+`Comrade.record!`, as described in the [`MoveCounts`](@ref) docstring.
+
+[`move_state`](@ref) returns the step scales, adaptation counts, and statistics of a
+`MoveSet`, and [`restore_moves!`](@ref) sets a `MoveSet` of the same entries back to them,
+for example when resuming a run.
 
 ## Writing a move
 
-A move is a subtype of [`AbstractMove`](@ref) that implements three methods:
+A move is a subtype of [`AbstractMove`](@ref). Its fields hold the optics of the parameters
+it changes and any plain data it needs, such as indices or masks. It implements:
 
-  - [`propose`](@ref)`(move, view, x, step)`: the proposal from the latent point `x`;
-  - [`step_distribution`](@ref)`(move)`: one of the three step distributions below;
-  - [`move_name`](@ref)`(move)`: a name for logs and statistics, unique within a `MoveSet`.
-
-These functions are not exported, so extend them as `Comrade.propose` and so on.
-
-The step distribution determines the step that `propose` receives and what it must return:
-
-| Step distribution                          | `step` passed to `propose`                     | `propose` returns                      | Reverse step    |
-|:------------------------------------------ |:---------------------------------------------- |:-------------------------------------- |:--------------- |
-| [`NormalStep`](@ref)`()`                   | scalar `u ~ N(0, τ²)`                          | `(x′, logdet)`                         | `-u`            |
-| [`ComponentwiseNormalStep`](@ref)`(n)`     | vector `u` with `uᵢ ~ N(0, τᵢ²)`               | `(x′, logdets)`, one per component     | `-u`            |
-| [`SymmetricDiscreteStep`](@ref)`(draw, reverse)` | `draw(rng)`                              | `(x′, logdet)`                         | `reverse(step)` |
-
-Here `logdet = log|det ∂x′/∂x|`. Proposing with the reverse step from `x′` must return `x`
-with log-determinant `-logdet`. `propose` must not modify `x`.
-
-A componentwise move also implements [`component_coords`](@ref)`(move)`, the latent
-coordinates each component changes. These sets must be disjoint, and component `i` of the
-proposal must depend only on `uᵢ` and the coordinates of component `i`, so that each component
-is accepted on its own. A componentwise move must be likelihood invariant.
-
-The argument `view` is a [`CoordinateView`](@ref) over the posterior being sampled; use it
-to read and write parameters, named by optics such as `@optic(_.sky.φ)`:
-
-  - [`coords`](@ref)`(view, optic)`: the latent coordinates of a parameter;
-  - [`value`](@ref)`(view, x, optic)`: its value at `x`;
-  - [`latent`](@ref)`(view, optic, v)`: the latent coordinates that give it the value `v`.
-
-Any other data a move needs is stored in its fields.
+  - [`propose`](@ref)`(move, blocks, read, u) -> (new, logdet)`: the proposal with the
+    step `u`;
+  - [`step_distribution`](@ref)`(move)`: [`NormalStep`](@ref)`()`, a scalar
+    `u ~ N(0, τ²)`, or [`SignStep`](@ref)`()`, `u = ±1` with equal probability and no scale.
 
 Optional methods:
 
+  - [`updates`](@ref)`(move)`: the parameters the move changes, as a tuple of optics. The
+    default is the fields of the move that are optics. They must not share latent
+    coordinates.
+  - [`reads`](@ref)`(move)` (default `()`): parameters `propose` reads without changing them.
   - [`likelihood_invariant`](@ref)`(move)` (default `false`): declares that the move leaves
-    the likelihood unchanged, which enables acceptance without the likelihood.
-  - [`step_label`](@ref)`(move, step)` (default `nothing`): a key under which proposals and
-    acceptances of `step` are counted in `bystep`.
-  - [`component_label`](@ref)`(move, i)` (default `i`): the label of component `i` of a
-    componentwise move.
-  - [`traceable`](@ref)`(move)` (default `false`): declares that `propose` compiles with
-    Reactant. A traceable move has a `NormalStep`.
+    the likelihood unchanged, so it is accepted without evaluating the likelihood.
+  - [`move_name`](@ref)`(move)` (default: the type name): the name in logs and statistics.
+
+These functions are not exported, so extend them as `Comrade.propose` and so on.
+
+`propose` receives `blocks` and `read`, tuples of the [`Block`](@ref)s of the parameters in
+`updates(move)` and `reads(move)`, in that order, at the current point. A block holds a
+parameter's latent coordinates and the transform that maps them to its value:
+
+  - `Comrade.value(b)`: the parameter's value; `Comrade.value(b, y)` its value at the latent
+    coordinates `y`;
+  - `Comrade.latent(b)`: the latent coordinates; `Comrade.latent(b, v)` the latent
+    coordinates that give the parameter the value `v`.
+
+`propose` returns `new`, a tuple with the new latent coordinates of each block in `blocks`,
+and `logdet = log|det ∂x′/∂x|` over those coordinates. It must not modify the blocks.
+Proposing with `-u` from the proposal must return the original coordinates, with
+log-determinant `-logdet`. `propose` never sees the posterior: the `MoveSet`, or
+[`mh_steps`](@ref), slices the blocks out of `x`, writes the new blocks into a copy, and
+computes the change in the prior.
+
+On a device position the moves compile with Reactant, so `propose` must trace: its control
+flow must not depend on the values of the blocks or of number fields (use `ifelse`), and an
+index stored in a field is read and written with `ComradeBase.rgetindex` and
+`ComradeBase.rsetindex!`, because inside a stack it is a traced number.
+
+### A custom move
+
+If the likelihood depends on a phase `φ` only through `cos φ` and `sin φ`, and `φ` has an
+unbounded prior such as a normal distribution, then shifts by `±2π` leave the likelihood
+unchanged:
+
+```julia
+struct PhaseWrap{O} <: Comrade.AbstractMove
+    phase::O
+end
+
+Comrade.step_distribution(::PhaseWrap) = SignStep()
+Comrade.likelihood_invariant(::PhaseWrap) = true
+
+function Comrade.propose(::PhaseWrap, (b,), read, s)
+    return (Comrade.latent(b, Comrade.value(b) + 2π * s),), 0.0
+end
+
+move = PhaseWrap(@optic(_.sky.φ))
+```
+
+The field `phase` is an optic, so `updates(move)` is `(@optic(_.sky.φ),)`. For a normal
+prior the latent coordinate is an affine function of `φ` in both spaces, so the
+log-determinant is zero.
 
 ### A compensated move
 
@@ -238,82 +277,56 @@ Suppose the sky model depends on two parameters `a` and `b` only through their p
 view = CoordinateView(post, sp)
 ab = CompensatedMove(
     "a_b", view, @optic(_.sky.a), @optic(_.sky.b),
-    (vb, x, x′, cv) -> vb * Comrade.value(cv, x, @optic(_.sky.a)) /
-        Comrade.value(cv, x′, @optic(_.sky.a));
+    (vb, old, new, read) -> vb * Comrade.value(old) / Comrade.value(new);
     likelihood_invariant = true,
 )
 ```
 
-The function `compensate(vb, x, x′, cv)` receives the value `vb` of the block at `x`, and
-`x′`, which is `x` with only the shift applied. It returns the new value of the block. With
-log-normal priors on `a` and `b`, the latent coordinate of each is an affine function of its
-logarithm in both spaces, so the latent map is a translation and the default
-`logdet = 0` is correct. Otherwise pass `logdet = (vb, x, x′, cv) -> ...`, which receives
-the complete proposal `x′`.
-
-### A custom move
-
-If the likelihood depends on a phase `φ` only through `cos φ` and `sin φ`, and `φ` has an
-unbounded prior such as a normal distribution, then shifts by `±2π` leave the likelihood
-unchanged:
-
-```julia
-struct PhaseWrap{O} <: Comrade.AbstractMove
-    optic::O
-end
-
-Comrade.step_distribution(::PhaseWrap) = SymmetricDiscreteStep(rng -> rand(rng, (-1, 1)), -)
-Comrade.move_name(::PhaseWrap) = "phase_wrap"
-Comrade.likelihood_invariant(::PhaseWrap) = true
-
-function Comrade.propose(m::PhaseWrap, cv::CoordinateView, x, s)
-    x′ = copy(x)
-    φ = Comrade.value(cv, x, m.optic)
-    x′[Comrade.coords(cv, m.optic)] = Comrade.latent(cv, m.optic, φ + 2π * s)
-    return x′, 0.0
-end
-
-move = PhaseWrap(@optic(_.sky.φ))
-```
-
-The step `s = ±1` is reversed by `-s`. For a normal prior the latent coordinate is an affine
-function of `φ` in both spaces, so the log-determinant is zero.
+The function `compensate(vb, old, new, read)` receives the value `vb` of `b` before the
+move and the blocks `old` and `new` of `a` before and after the step. It returns the new
+value of `b`. With log-normal priors on `a` and `b`, the latent coordinate of each is an
+affine function of its logarithm in both spaces, so the latent map is a translation and the
+default `logdet = 0` is correct. Otherwise pass `logdet = (vb, old, new, read) -> ...`.
 
 ## Stacked moves
 
 A [`StackedMove`](@ref) holds many moves of one concrete type, such as random walks on
-different coordinates, compactly: array fields are stored with a trailing member dimension,
-so one compiled step serves every member. It behaves as a read-only vector of its members
-(`length(s)`, `s[k]`, iteration). Each member is an ordinary move.
+different coordinates, compactly: array fields are stored with a trailing member dimension
+and number fields as vectors, so one compiled step serves every member. It behaves as a
+read-only vector of its members (`length(s)`, `s[k]`, iteration); each member is an ordinary
+move. The members must agree in [`likelihood_invariant`](@ref), [`updates`](@ref) and
+[`reads`](@ref).
 
 ```julia
-struct CoordinateWalk{I} <: Comrade.AbstractMove
+using Comrade.ComradeBase: rgetindex, rsetindex!
+
+struct CoordinateWalk{O, I} <: Comrade.AbstractMove
+    param::O
     i::I
 end
 
 Comrade.step_distribution(::CoordinateWalk) = NormalStep()
 
-using Comrade.ComradeBase: rgetindex, rsetindex!
-
-function Comrade.propose(m::CoordinateWalk, view::CoordinateView, x, u)
-    x′ = copy(x)
-    rsetindex!(x′, rgetindex(x, m.i) + u, m.i)
-    return x′, 0.0
+function Comrade.propose(m::CoordinateWalk, (b,), read, u)
+    y = copy(Comrade.latent(b))
+    rsetindex!(y, rgetindex(y, m.i) + u, m.i)
+    return (y,), 0.0
 end
 
-walks = StackedMove([CoordinateWalk(1), CoordinateWalk(4)])
+walks = StackedMove([CoordinateWalk(@optic(_.sky), i) for i in (1, 4)])
 ```
 
-[`mh_steps`](@ref) runs sweeps of a stack on a latent point of a transformed posterior, and
-[`adapt_scales!`](@ref) adapts the step scales from the statistics it returns:
+A `StackedMove` is an entry of a `MoveSet` like a single move. [`mh_steps`](@ref) also runs
+it directly, on a latent point of a transformed posterior, and [`adapt_scales!`](@ref) adapts
+its step scales from the statistics `mh_steps` returns:
 
 ```julia
 using Random
 
 rng = Random.default_rng()
 tpost = transport_to(post, sp)
-mh = MHMoves(walks; τ = 0.1, n = 10)
-x = prior_sample(tpost)
+mh = MHMoves(tpost, walks; τ = 0.1, n = 10)
+x = prior_sample(rng, tpost)
 for i in 1:100
     x, stats = mh_steps(rng, tpost, mh, x)
     i <= 50 && adapt_scales!(mh, stats, (i - 1) * mh.n; target_accept = 0.45)
@@ -322,14 +335,10 @@ mh.τ                     # the step scale of each member
 ```
 
 [`MHMoves`](@ref) holds the stack, one step scale per member `τ`, and the number of sweeps
-per call `n`. Each sweep steps members `1, 2, …` in turn with [`mh_step`](@ref). `stats` holds
-the `logα` and `accepted` of each step, one row per member and one column per sweep.
-`adapt_scales!` applies to each member's scale the same Robbins–Monro recursion that a
-`MoveSet` applies to its moves; its third argument is the number of sweeps adapted from
-before. A single move runs as a stack of one member:
-`MHMoves(move)`.
-
-[`check_move`](@ref) on a stack checks each member and returns one result per member.
+per call `n`. A sweep steps members `1, 2, …` in turn with [`mh_step`](@ref). `stats` holds
+the `logα` and `accepted` of each step, one row per member and one column per sweep. The
+third argument of `adapt_scales!` is the number of sweeps adapted before. A single move runs
+as a stack of one member: `MHMoves(tpost, move)`.
 
 ## Checking a move
 
@@ -339,7 +348,7 @@ names the first failed property:
 
 ```julia
 θs = [prior_sample(post) for _ in 1:3]
-r = check_move(move, post, θs; space = sp, τ = 0.1, nprior = 400, ngeweke = 1000, geweke_steps = 20)
+r = check_move(move, post, θs; space = sp, τ = 0.1, nprior = 400)
 ```
 
 At each point in `θs` it checks:
@@ -349,38 +358,17 @@ At each point in `θs` it checks:
   - log-determinant: `logdet` agrees with a central finite-difference Jacobian (step `h`)
     over the coordinates the proposal changes;
   - invariance: a move flagged [`likelihood_invariant`](@ref) leaves the log-likelihood
-    unchanged;
-  - components: for a componentwise move, the components are independent.
+    unchanged.
 
-Two statistical tests are optional:
-
-  - `nprior > 0`: a prior-invariance test. `nprior` prior draws each take `nsteps`
-    Metropolis–Hastings steps of the move targeting the prior, and are compared with fresh
-    prior draws on up to `ncoords` changed coordinates by two-sample Kolmogorov–Smirnov tests
-    at level `ks_alpha`.
-  - `ngeweke > 0`: Geweke's (2004) joint-distribution test of the kernel that `MoveSet`
-    runs. Each replicate draws `θ` from the prior and data from `p(y | θ)`
-    ([`simulate_observation`](@ref)), then alternates `geweke_steps` move steps targeting
-    `p(θ | y)` with fresh draws of the data. The kernel leaves the posterior invariant if and
-    only if the results remain draws of the joint distribution `p(θ, y)`. The replicates are
-    compared with fresh joint draws on the changed coordinates, on the projection onto the
-    move direction, and on the log-likelihood. This test requires a posterior whose data can
-    be simulated, which excludes image data.
-
-Steps are drawn at scale `τ`.
+With `nprior > 0` it also tests that the move leaves the prior invariant: `nprior` prior
+draws each take `nsteps` Metropolis–Hastings steps of the move targeting the prior, and are
+compared with fresh prior draws on up to `ncoords` changed coordinates by two-sample
+Kolmogorov–Smirnov tests at level `ks_alpha`. Steps are drawn at scale `τ`.
 
 The result reports the largest reversal and log-determinant errors, the largest
-log-likelihood change, the KS statistics (`ks`, `geweke`) with their critical values, and
-the acceptance rate in the joint test (`geweke_accept`). Check that `geweke_accept` is not
-close to zero: a move that rarely moves passes the joint test without being tested.
+log-likelihood change, and the KS statistics `ks` with their critical value `ks_critical`.
+On a `StackedMove`, `check_move` checks each member and returns one result per member.
 
-[`check_moveset`](@ref) runs the joint-distribution test on the kernel of a whole
-`MoveSet`, at its current step scales and rounds:
-
-```julia
-r = check_moveset(ms; ngeweke = 1000, geweke_steps = 20)
-all(<=(r.geweke_critical), r.geweke)
-```
-
-It returns `geweke`, `geweke_critical`, and `geweke_accept` (one rate per move), and throws
-an error if a statistic exceeds its critical value.
+These checks do not test the acceptance step that a `MoveSet` runs. Comrade's test suite
+tests its built-in moves with Geweke's (2004) joint-distribution test
+(`test/Core/geweke_utils.jl`), which does.

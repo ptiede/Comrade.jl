@@ -19,9 +19,8 @@ end
 _MoveTally(n) = _MoveTally(zeros(Int, n), 0, 0.0, nothing)
 
 """
-    MoveSet(post::VLBIPosterior, moves; space = nothing, θ0 = nothing, rounds = 1,
-            initial_scale = 0.1, target_accept = 0.45, recorder = MoveCounts(),
-            rng = Random.default_rng())
+    MoveSet(post::VLBIPosterior, moves; space = nothing, rounds = 1, initial_scale = 0.1,
+            target_accept = 0.45, recorder = MoveCounts())
 
 A list of [`AbstractMove`](@ref)s and [`StackedMove`](@ref)s in the latent space `space` of
 `post`, with their step scales. Each entry runs as an [`MHMoves`](@ref); a single move is a
@@ -31,9 +30,6 @@ stack of one member.
   - `initial_scale`: the starting step scale of every member of an entry with a
     [`NormalStep`](@ref); ignored for a [`SignStep`](@ref), whose entries may be `nothing`.
   - `target_accept`: the acceptance rate the step scales adapt toward during warmup.
-  - `θ0`: a parameter point. If given, construction checks there that every member of every
-    [`likelihood_invariant`](@ref) entry leaves the likelihood unchanged, with steps drawn
-    from `rng`.
   - `recorder`: what records the statistics of each call (see [`MoveCounts`](@ref)).
 
 `rounds`, `initial_scale` and `target_accept` take one value for all entries or a vector with
@@ -75,9 +71,8 @@ _stacked(s::StackedMove) = s
 _stacked(m) = throw(ArgumentError("every move must be an AbstractMove or a StackedMove, got a $(typeof(m))"))
 
 function MoveSet(
-        post::VLBIPosterior, moves; space = nothing, θ0 = nothing, rounds = 1,
-        initial_scale = 0.1, target_accept = 0.45, recorder = MoveCounts(),
-        rng::AbstractRNG = Random.default_rng()
+        post::VLBIPosterior, moves; space = nothing, rounds = 1, initial_scale = 0.1,
+        target_accept = 0.45, recorder = MoveCounts()
     )
     stacks = map(_stacked, Tuple(moves))
     isempty(stacks) && throw(ArgumentError("MoveSet needs at least one move"))
@@ -109,15 +104,6 @@ function MoveSet(
         return MHMoves(view, s; τ = Float64(τj), n = rj)
     end
     (any(likelihood_invariant, stacks) && space isa PT.StdNormal) && _check_std_density(view)
-    if !isnothing(θ0)
-        x0 = inverse(view.tbase, θ0)
-        for e in entries
-            likelihood_invariant(e.moves) || continue
-            for m in e.moves
-                _check_invariance(m, e.blocks, view, x0; step = _draw_step(step_distribution(m), rng, 0.1))
-            end
-        end
-    end
     return MoveSet(
         entries, view, Float64.(ta), zeros(Int, n), start_recording(recorder, entries), Ref{Any}(nothing)
     )

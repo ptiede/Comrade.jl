@@ -88,12 +88,8 @@ function mh_steps(rng::AbstractRNG, ℓ, s::MHMoves, θ)
     return run_sweeps(ℓ, s.moves, s.blocks, θ, steps, logu, s.n)
 end
 
-"""
-    step_draws(moves, rng, τ, nsweeps) -> (steps, logu)
-
-The steps and log uniforms of `nsweeps` sweeps of the members of `moves` with step scales
-`τ`, as matrices with one row per member and one column per sweep.
-"""
+# The steps and log uniforms of `nsweeps` sweeps of the members of `moves` with step scales
+# `τ`, as matrices with one row per member and one column per sweep.
 function step_draws(moves, rng, τ, nsweeps)
     dims = (length(moves), nsweeps)
     return draw_steps(step_distribution(moves), rng, τ, dims), log.(rand(rng, Float64, dims))

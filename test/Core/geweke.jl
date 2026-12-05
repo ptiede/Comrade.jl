@@ -116,7 +116,7 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         view = CoordinateView(post, space)
         fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
         hm = chain_hyper_moves(view, @optic(_.instrument.lg))
-        @testset "member $k" for k in (1, length(hm))
+        @testset "member $k" for k in 1:length(hm)
             @test _passes(geweke_test(hm[k], post, θs; space, rng, τ = 0.5, kw...))
         end
         sheet = phase_sheet_moves(view, @optic(_.instrument.gp))
@@ -137,7 +137,7 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
     rview = CoordinateView(rpost, sp)
     rθs = [prior_sample(rng, rpost) for _ in 1:2]
     rhm = chain_hyper_moves(rview, @optic(_.instrument.gp))
-    @testset "SEFD-referenced chain: member $k" for k in (1, length(rhm))
+    @testset "SEFD-referenced chain: member $k" for k in 1:length(rhm)
         m = rhm[k]
         @test _passes(geweke_test(m, rpost, rθs; space = sp, rng, τ = 0.5, kw...))
     end

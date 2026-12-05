@@ -180,9 +180,9 @@ move_name(m::AbstractMove) = string(nameof(typeof(m)))
 """
     likelihood_invariant(move) -> Bool
 
-Whether `move` leaves the likelihood unchanged (default `false`). [`MoveSet`](@ref) accepts
-such a move from the change in the prior alone, without evaluating the likelihood, then
-checks that the likelihood did not change.
+Whether `move` leaves the likelihood unchanged (default `false`). [`mh_step`](@ref) accepts
+such a move from the change in the prior alone, without evaluating the likelihood.
+[`check_move`](@ref) checks the claim at given points.
 """
 likelihood_invariant(::AbstractMove) = false
 
@@ -290,20 +290,12 @@ end
 term_change(d::PT.TransportedDistribution, y, y′) = PT.logpdf_pfwd(d, y′) - PT.logpdf_pfwd(d, y)
 term_change(::PT.StdNormal, y, y′) = -sum((y′ .- y) .* (y′ .+ y)) / 2
 
-"""
-    prior_change(blocks::MoveBlocks, x, x′)
-
-The change in the prior log density of the latent point from `x` to `x′`, which differ only
-in the updated parameters of `blocks`.
-"""
+# The change in the prior log density from `x` to `x′`, which differ only in the updated
+# parameters of `blocks`.
 prior_change(b::MoveBlocks, x, x′) = sum(((r, d),) -> term_change(d, x[r], x′[r]), b.terms)
 
-"""
-    propose_point(move, blocks::MoveBlocks, x, u) -> (x′, logdet)
-
-The proposal of `move` from the latent point `x` with the step `u`: [`propose`](@ref) on the
-blocks of `x` that `blocks` locates, with its new blocks written into a copy of `x`.
-"""
+# The proposal `(x′, logdet)` of `move` from `x` with the step `u`: `propose` on the blocks
+# of `x` that `blocks` locates, with its new blocks written into a copy of `x`.
 function propose_point(move, b::MoveBlocks, x, u)
     block((t, r)) = Block(x[r], t)
     new, logdet = propose(move, map(block, b.updates), map(block, b.reads), u)

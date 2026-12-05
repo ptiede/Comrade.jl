@@ -218,6 +218,10 @@ Comrade.check_move
 Comrade.MoveCounts
 Comrade.move_summary
 Comrade.move_seconds
+Comrade.move_state
+Comrade.restore_moves!
+Comrade.sweep_moves
+Comrade.update_moves!
 ```
 
 The protocol a move implements, and the helpers for writing and checking one:
@@ -227,6 +231,10 @@ Comrade.propose
 Comrade.step_distribution
 Comrade.move_name
 Comrade.likelihood_invariant
+Comrade.updates
+Comrade.reads
+Comrade.Block
+Comrade.MoveBlocks
 Comrade.node
 Comrade.coords
 Comrade.value
