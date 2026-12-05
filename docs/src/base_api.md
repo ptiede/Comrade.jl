@@ -85,7 +85,7 @@ ComradeBase.ReactantEx
 ```@docs
 ComradeBase.IntensityMap
 ComradeBase.IntensityMap(::AbstractArray, ::AbstractRectiGrid)
-ComradeBase.UnstructuredMap
+ComradeBase.StructuredMap
 ComradeBase.baseimage
 ComradeBase.centroid
 ComradeBase.second_moment

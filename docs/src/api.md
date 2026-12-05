@@ -28,7 +28,6 @@ Comrade.Receiver
 Comrade.receivers
 Comrade.receiver
 Comrade.Source
-Comrade.stationindex
 Comrade.ObsTable
 Comrade.VisTable
 Comrade.Correlation
@@ -51,7 +50,6 @@ Comrade.VisAmplitudes
 Comrade.flag
 Comrade.drop
 Comrade.add_fractional_noise
-Comrade.load_array_txt
 Comrade.reset_mounts
 Comrade.datarows
 Comrade.ecef_to_geodetic
@@ -99,13 +97,12 @@ Comrade.skymodel(::Comrade.AbstractVLBIPosterior, ::Any)
 ```@docs
 Comrade.@instrument
 Comrade.@jones
-Comrade.CalTable
+Comrade.VLBIInstrumentModels.CalTable
 Comrade.caltable(::Comrade.StationArray)
 Comrade.stationparams
 Comrade.stations(::Comrade.CalTable)
 Comrade.IIDStationPrior
 Comrade.GaussMarkovStationPrior
-Comrade.AbstractChainParameterization
 Comrade.Centered
 Comrade.NonCentered
 Comrade.AngleEmbedded
@@ -115,20 +112,13 @@ Comrade.BrownianMotion
 Comrade.WrappedBrownian
 Comrade.WrappedOrnsteinUhlenbeck
 Comrade.VonMisesProcess
-Comrade.stationary_moments
-Comrade.transition_moments
-Comrade.isstationary
 Comrade.AbstractInitialPrior
 Comrade.StationaryInit
 Comrade.FixedInit
 Comrade.GaussianInit
 Comrade.UniformInit
-Comrade.initial_moments
-Comrade.marginal_moments
-Comrade.hyperprior
-Comrade.materialize
 Comrade.ArrayPrior
-Comrade.Segmentation
+Comrade.VLBIInstrumentModels.Segmentation
 Comrade.IntegSeg
 Comrade.ScanSeg
 Comrade.TrackSeg
@@ -140,7 +130,7 @@ Comrade.BandSeg
 Comrade.ProductSeg
 Comrade.:⊗(::Comrade.VLBIInstrumentModels.TimeSegmentation, ::Comrade.VLBIInstrumentModels.FrequencySegmentation)
 Comrade.bands
-Comrade.timestamps
+Comrade.VLBIInstrumentModels.timestamps
 Comrade.VLBIInstrumentModels.freqsegments
 Comrade.VLBIInstrumentModels.TimeSegmentation
 Comrade.VLBIInstrumentModels.FrequencySegmentation
@@ -149,19 +139,18 @@ Comrade.VLBIInstrumentModels.FrequencySegment
 Comrade.SingleReference
 Comrade.MultiReference
 Comrade.SensitiveReference
-Comrade.AbstractJonesMatrix
+Comrade.VLBIInstrumentModels.AbstractJonesMatrix
 Comrade.Jones
 Comrade.gains
 Comrade.leakage
 Comrade.rotation
-Comrade.JonesProduct
 Comrade.PerStation
 Comrade.AbstractInstrumentModel
 Comrade.IdealInstrumentModel
 Comrade.InstrumentModel
 Comrade.StationArray
 Comrade.stationgrid
-Comrade.StationLookup
+Comrade.VLBIInstrumentModels.StationLookup
 Comrade.forward_jones
 Comrade.selfcal_phase
 ```
@@ -272,7 +261,6 @@ Comrade.rmap
 ```@docs
 Comrade.ObservedSkyModel
 Comrade.forward_model_map
-Comrade.fixed_indices
 
 ```
 
