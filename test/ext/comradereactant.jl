@@ -123,6 +123,10 @@ end
     )
     @test out_done isa Comrade.DiskOutput
     @test out_done.nsamples == 200
+    # a request the sampler cannot meet throws before warmup
+    @test_throws "nsamples ≥ 202" sample(post, s, 201; saveto = DiskStore(name = dir, stride = 25), restart = true)
+    @test_throws "request at least 2" sample(post, s, 1)
+    @test_throws "nsamples must be positive" sample(post, s, 0)
 
     # a fresh run into a directory that already holds a chain warns, clears it, and
     # starts over; `restart = true` is the way to continue

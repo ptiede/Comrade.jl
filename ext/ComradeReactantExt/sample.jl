@@ -665,7 +665,9 @@ algorithmically identical to AdvancedHMC's NUTS adaptation.
 posterior as-is, while an explicit space (e.g. `TVFlat()`, `StdNormal()`) is always
 honored, re-transporting if needed.
 
-Returns the same output as the AdvancedHMC extension's `sample`:
+Returns output of the same form as the AdvancedHMC extension's `sample`, except that the
+`nsamples` draws all follow the `n_adapts` warmup steps (AdvancedHMC counts its warmup draws
+among its `nsamples`):
 
   - `saveto::MemoryStore` -> a `PosteriorSamples` (chain transformed to
     constrained space; `samplerstats` carries per-sample `numerical_error`,
@@ -812,6 +814,22 @@ function AbstractMCMC.sample(
         rm(progress_ckpt; force = true)
     end
 
+    # Checked before warmup, which can take long. On restart, `nsamples` is the total target:
+    # only the draws not yet on disk are taken.
+    done = restart ? last(_existing_disk_samples(saveto)) : 0
+    remaining = nsamples - done
+    if restart && remaining <= 0
+        @warn "Requested $nsamples samples but $done already on disk; nothing to do."
+        return deserialize(joinpath(saveto.name, "parameters.jls")).params
+    end
+    remaining > 0 || throw(ArgumentError("nsamples must be positive, got $nsamples"))
+    remaining == 1 && throw(
+        ArgumentError(
+            "ReactantNUTS cannot draw a single sample (a Reactant mcmc_logpdf bug); request at least 2" *
+                (restart ? " more than the $done on disk, i.e. nsamples ≥ $(done + 2)" : "")
+        )
+    )
+
     if !restart
         x0 = _initial_position(host_rng, tpost, initial_params)
         @info "ReactantNUTS warmup" n_adapts = sampler.n_adapts chunk = warmup_chunk
@@ -845,17 +863,7 @@ function AbstractMCMC.sample(
         end
     end
 
-    # On restart, `nsamples` is the TOTAL target: append only what's left on disk.
-    remaining = nsamples
-    if restart
-        _, done = _existing_disk_samples(saveto)
-        remaining = nsamples - done
-        if remaining <= 0
-            @warn "Requested $nsamples samples but $done already on disk; nothing to do."
-            return deserialize(joinpath(saveto.name, "parameters.jls")).params
-        end
-        @info "Appending $remaining samples to existing chain of $done" total = nsamples
-    end
+    restart && @info "Appending $remaining samples to existing chain of $done" total = nsamples
 
     metadata = Dict{Symbol, Any}(:sampler => :ReactantNUTS, :warmup_history => warmup_history)
     _, out, _ = sample_chunked(

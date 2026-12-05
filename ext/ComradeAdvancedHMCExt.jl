@@ -67,8 +67,11 @@ saved to disk. If `initial_params` is not `nothing` then the sampler will start 
     good choice here.
  - `restart`: Continue an interrupted run from the checkpoint in `saveto`, which must be a
     `DiskStore`.
- - `kwargs`: Additional keyword arguments to pass to the sampler. Examples include `n_adapts` which is the total number of samples to use for adaptation.
-    To see the others see the AdvancedHMC documentation.
+ - `n_adapts = min(nsamples ÷ 2, 1000)`: the number of warmup (adaptation) steps. They are
+    the first `n_adapts` of the `nsamples` draws returned, so drop them before using the chain
+    (unlike [`ReactantNUTS`](@ref), whose `nsamples` draws all follow its warmup).
+ - `kwargs`: Additional keyword arguments to pass to the sampler. To see them see the
+    AdvancedHMC documentation.
 
 ## Disk callback
 
@@ -87,10 +90,11 @@ generic default.
 function AbstractMCMC.sample(
         rng::Random.AbstractRNG, post::Comrade.AbstractVLBIPosterior,
         sampler::AbstractHMCSampler, nsamples, args...;
-        saveto = MemoryStore(), initial_params = nothing, transport_method = nothing, restart::Bool = false, kwargs...
+        saveto = MemoryStore(), initial_params = nothing, transport_method = nothing, restart::Bool = false,
+        n_adapts = min(nsamples ÷ 2, 1000), kwargs...
     )
 
-    saveto isa DiskStore && return sample_to_disk(rng, post, sampler, nsamples, args...; outdir = saveto.name, output_stride = min(saveto.stride, nsamples), callback = saveto.callback, initial_params, transport_method, restart, kwargs...)
+    saveto isa DiskStore && return sample_to_disk(rng, post, sampler, nsamples, args...; outdir = saveto.name, output_stride = min(saveto.stride, nsamples), callback = saveto.callback, initial_params, transport_method, restart, n_adapts, kwargs...)
     restart && throw(ArgumentError("restart=true requires saveto::DiskStore"))
 
     if isnothing(Comrade.admode(post))
@@ -103,7 +107,7 @@ function AbstractMCMC.sample(
 
     res = sample(
         rng, model, smplr, nsamples, args...;
-        initial_params = θ0, saveto = saveto, chain_type = Array, kwargs...
+        initial_params = θ0, saveto = saveto, chain_type = Array, n_adapts, kwargs...
     )
 
     stats = getproperty.(res, :stat)

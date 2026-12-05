@@ -67,6 +67,15 @@ using Enzyme
     @test length(load_samples(out_noinit)) == 200
     rm(noinit_dir, recursive = true)
 
+    # The default warmup is half of a short run, and its draws lead the chain.
+    cw = sample(post, s1, 40; progress = false, initial_params = x0)
+    @test count(samplerstats(cw).is_adapt) == 20
+    @test all(samplerstats(cw).is_adapt[1:20])
+    wdir = joinpath(@__DIR__, "TestWarmup")
+    ow = sample(post, s1, 40; saveto = DiskStore(name = wdir, stride = 20), initial_params = x0)
+    @test count(samplerstats(load_samples(ow)).is_adapt) == 20
+    rm(wdir, recursive = true)
+
     # A run whose length is not a multiple of the stride, and its extension by a restart.
     odd_dir = joinpath(@__DIR__, "TestOdd")
     out = sample(post, s1, 150; n_adapts = 50, saveto = DiskStore(name = odd_dir, stride = 100), initial_params = x0)
