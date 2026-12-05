@@ -11,10 +11,10 @@ end
 Comrade.step_distribution(w::_FlippedLogdet) = Comrade.step_distribution(w.move)
 Comrade.move_name(w::_FlippedLogdet) = "flipped_" * Comrade.move_name(w.move)
 Comrade.likelihood_invariant(w::_FlippedLogdet) = Comrade.likelihood_invariant(w.move)
-Comrade.component_coords(w::_FlippedLogdet) = Comrade.component_coords(w.move)
-function Comrade.propose(w::_FlippedLogdet, cv::CoordinateView, x, step)
-    x′, ld = Comrade.propose(w.move, cv, x, step)
-    return x′, -ld
+Comrade.updates(w::_FlippedLogdet) = Comrade.updates(w.move)
+function Comrade.propose(w::_FlippedLogdet, blocks, read, step)
+    new, ld = Comrade.propose(w.move, blocks, read, step)
+    return new, -ld
 end
 
 # The random-walk `move` with its step shifted by `δ`, so its proposal is not symmetric.
@@ -25,7 +25,9 @@ end
 Comrade.step_distribution(w::_Drift) = Comrade.step_distribution(w.move)
 Comrade.move_name(w::_Drift) = "drift_" * Comrade.move_name(w.move)
 Comrade.likelihood_invariant(w::_Drift) = Comrade.likelihood_invariant(w.move)
-Comrade.propose(w::_Drift, cv::CoordinateView, x, u) = Comrade.propose(w.move, cv, x, u + w.δ)
+Comrade.updates(w::_Drift) = Comrade.updates(w.move)
+Comrade.reads(w::_Drift) = Comrade.reads(w.move)
+Comrade.propose(w::_Drift, blocks, read, u) = Comrade.propose(w.move, blocks, read, u + w.δ)
 
 # A wide phase chain, so that its 2π sheet moves are accepted often enough to test.
 @instrument function _geweke_instrument()
@@ -74,10 +76,10 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         view = CoordinateView(post, space)
         ab = CompensatedMove(
             "a_b", view, @optic(_.sky.a), @optic(_.sky.b),
-            (vb, x, x′, cv) -> vb * Comrade.value(cv, x, @optic(_.sky.a)) / Comrade.value(cv, x′, @optic(_.sky.a));
+            (vb, old, new, read) -> vb * Comrade.value(old) / Comrade.value(new);
             likelihood_invariant = true
         )
-        rw(traceable) = CompensatedMove("a_rw", view, @optic(_.sky.a), @optic(_.sky.b), (vb, x, x′, cv) -> vb; traceable)
+        rw(traceable) = CompensatedMove("a_rw", view, @optic(_.sky.a), @optic(_.sky.b), (vb, old, new, read) -> vb; traceable)
         @test _passes(check_move(ab, post, θs; space, rng, τ = 0.3, kw...))
         @test _passes(check_move(rw(false), post, θs; space, rng, kw...))
         @test _passes(check_move(rw(true), post, θs; space, rng, kw...))
@@ -146,7 +148,7 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         @test_throws "does not leave the posterior invariant" check_move(
             _Drift(fgs, 0.025), post, θs; space = sp, rng, τ = 0.05, rtol = Inf, kw...
         )
-        liar = CompensatedMove("liar", vs, @optic(_.sky.f1), @optic(_.instrument.lg), (vb, x, x′, cv) -> vb; likelihood_invariant = true)
+        liar = CompensatedMove("liar", vs, @optic(_.sky.f1), @optic(_.instrument.lg), (vb, old, new, read) -> vb; likelihood_invariant = true)
         @test_throws "the kernel of liar does not leave the posterior invariant" check_move(liar, post, θs; space = sp, rng, rtol = Inf, kw...)
     end
 end

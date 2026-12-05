@@ -12,12 +12,13 @@ _log_toy_prior() = (
     φ = VLBIGaussian(0.0, 3.0),
 )
 
-# Adds `u w` to the point: a stack of these stores the directions `w` as a matrix.
+# Adds `u w` to the sky coordinates: a stack of these stores the directions `w` as a matrix.
 struct _DirectionMove{V} <: Comrade.AbstractMove
     w::V
 end
 Comrade.step_distribution(::_DirectionMove) = NormalStep()
-Comrade.propose(m::_DirectionMove, ::CoordinateView, x, u) = x .+ u .* m.w, 0.0
+Comrade.updates(::_DirectionMove) = (@optic(_.sky),)
+Comrade.propose(m::_DirectionMove, (b,), read, u) = (Comrade.latent(b) .+ u .* m.w,), 0.0
 
 _hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(args...)))
 
@@ -44,15 +45,16 @@ _hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(a
                 StackedMove([_DirectionMove([1.0, 0.0, 0.0, 0.0]), _DirectionMove([0.0, 0.5, 0.5, 0.0])]),
             )
             famd = Reactant.to_rarray(fam)
+            blocks = Comrade.MoveBlocks(CoordinateView(thost), fam)
             draws = Comrade.step_draws(fam, Random.Xoshiro(2), [0.2, 0.3], nmax)
             drawsd = map(Reactant.to_rarray, draws)
-            steps = @compile Comrade.run_sweeps(tdev, famd, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
-            hlo = string(@code_hlo Comrade.run_sweeps(tdev, famd, xd, drawsd..., Reactant.ConcreteRNumber(nmax)))
+            steps = @compile Comrade.run_sweeps(tdev, famd, blocks, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
+            hlo = string(@code_hlo Comrade.run_sweeps(tdev, famd, blocks, xd, drawsd..., Reactant.ConcreteRNumber(nmax)))
             @test occursin("stablehlo.while", hlo)
             @test !occursin("stablehlo.if", hlo) && !occursin("stablehlo.case", hlo)
             for n in (nmax, 7, 0)
-                xh, sh = Comrade.run_sweeps(thost, fam, x0, draws..., n)
-                xdn, sd = steps(tdev, famd, xd, drawsd..., Reactant.ConcreteRNumber(n))
+                xh, sh = Comrade.run_sweeps(thost, fam, blocks, x0, draws..., n)
+                xdn, sd = steps(tdev, famd, blocks, xd, drawsd..., Reactant.ConcreteRNumber(n))
                 @test Array(xdn) ≈ xh atol = 1.0e-12
                 @test isequal(isnan.(Array(sd.logα)), isnan.(sh.logα))
                 @test filter(!isnan, Array(sd.logα)) ≈ filter(!isnan, sh.logα) atol = 1.0e-10
@@ -61,16 +63,16 @@ _hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(a
                 n == 0 && @test Array(xdn) == x0
             end
 
-            mp = MHMoves(famd; τ = Reactant.to_rarray([0.2, 0.3]), n = Reactant.ConcreteRNumber(nmax), nmax)
+            mp = MHMoves(famd, blocks, Reactant.to_rarray([0.2, 0.3]), Reactant.ConcreteRNumber(nmax), nmax)
             rng = Reactant.ReactantRNG()
             run = @compile mh_steps(rng, tdev, mp, xd)
             x1, s1 = run(rng, tdev, mp, xd)
             @test size(Array(s1.logα)) == (2, nmax) && !any(isnan, Array(s1.logα))
             @test 0 < sum(Array(s1.accepted)) < 2nmax
             @test Array(x1) != x0
-            x2, s2 = run(rng, tdev, MHMoves(famd, mp.τ, Reactant.ConcreteRNumber(5), nmax), xd)
+            x2, s2 = run(rng, tdev, MHMoves(famd, blocks, mp.τ, Reactant.ConcreteRNumber(5), nmax), xd)
             @test all(isnan, Array(s2.logα)[:, 6:end]) && !any(Array(s2.accepted)[:, 6:end])
-            h = MHMoves(fam; τ = [0.2, 0.3], n = 5)
+            h = MHMoves(thost, fam; τ = [0.2, 0.3], n = 5)
             adapt_scales!(h, map(Array, s2), 0)
             @test all(isfinite, h.τ) && h.τ != [0.2, 0.3]
         end
@@ -80,9 +82,10 @@ _hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(a
                 ("walk", i -> _WalkMove(mod1(i, 4))), ("direction", i -> _DirectionMove(Float64.(1:4 .== mod1(i, 4)))),
             )
             nops = map((2, 32)) do m
+                s = StackedMove([mk(i) for i in 1:m])
                 mh = MHMoves(
-                    Reactant.to_rarray(StackedMove([mk(i) for i in 1:m]));
-                    τ = Reactant.to_rarray(fill(0.1, m)), n = Reactant.ConcreteRNumber(5), nmax = 5
+                    Reactant.to_rarray(s), Comrade.MoveBlocks(CoordinateView(thost), s),
+                    Reactant.to_rarray(fill(0.1, m)), Reactant.ConcreteRNumber(5), 5
                 )
                 _hlo_ops(mh_steps, Reactant.ReactantRNG(), tdev, mh, xd)
             end
@@ -118,9 +121,10 @@ end
         )
         draws = Comrade.step_draws(s, Random.Xoshiro(2), fill(0.3, length(s)), nmax)
         sd, drawsd = Reactant.to_rarray(s), map(Reactant.to_rarray, draws)
-        steps = @compile Comrade.run_sweeps(tdev, sd, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
-        xh, sh = Comrade.run_sweeps(thost, s, x0, draws..., nmax)
-        xr, sr = steps(tdev, sd, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
+        blocks = Comrade.MoveBlocks(view, s)
+        steps = @compile Comrade.run_sweeps(tdev, sd, blocks, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
+        xh, sh = Comrade.run_sweeps(thost, s, blocks, x0, draws..., nmax)
+        xr, sr = steps(tdev, sd, blocks, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
         @test Array(xr) ≈ xh atol = 1.0e-10
         @test Array(sr.accepted) == sh.accepted && any(sh.accepted)
         @test Array(sr.logα) ≈ sh.logα atol = 1.0e-10

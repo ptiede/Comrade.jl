@@ -224,7 +224,7 @@ function Comrade.move_position(ms::Comrade.MoveSet, tpost, position::Reactant.Ab
     drng = Reactant.ReactantRNG(Reactant.to_rarray(rand(rng, UInt64, 2)))
     c = ms.compiled[]
     if isnothing(c) || c.key != objectid(tpost) || c.T !== typeof(position)
-        moves = map(e -> Reactant.to_rarray(e.moves), ms.entries)
+        moves = map(e -> Comrade.prepare_device(e.moves, ReactantEx()), ms.entries)
         f = Reactant.Compiler.compile(Comrade.sweep_moves, (drng, tpost, device_entries(ms, moves), position))
         c = ms.compiled[] = (; key = objectid(tpost), T = typeof(position), moves, f)
     end
@@ -232,7 +232,7 @@ function Comrade.move_position(ms::Comrade.MoveSet, tpost, position::Reactant.Ab
 end
 
 device_entries(ms, moves) = map(ms.entries, moves) do e, m
-    Comrade.MHMoves(m, Reactant.to_rarray(e.τ), Reactant.ConcreteRNumber(e.n), e.nmax)
+    Comrade.MHMoves(m, e.blocks, Reactant.to_rarray(e.τ), Reactant.ConcreteRNumber(e.n), e.nmax)
 end
 
 # ===========================================================================

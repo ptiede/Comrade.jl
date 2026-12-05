@@ -29,6 +29,23 @@ function Comrade.prepare_device(m::Comrade.ObservedSelfCalInstrumentModel, ex::R
     )
 end
 
+Comrade.prepare_device(grid::Comrade.ComradeBase.AbstractRectiGrid, ex::ReactantEx) = @jit identity(grid)
+
+# A move's grids take the device executor, so images built on them trace as arrays rather
+# than as arrays of traced numbers.
+device_field(f, ex) = f
+device_field(g::Comrade.ComradeBase.AbstractRectiGrid, ex) = Comrade.prepare_device(g, ex)
+
+function Comrade.prepare_device(m::Comrade.AbstractMove, ex::ReactantEx)
+    fields = map(f -> device_field(f, ex), Comrade.ConstructionBase.getproperties(m))
+    return Reactant.to_rarray(Comrade.ConstructionBase.setproperties(m, fields))
+end
+
+function Comrade.prepare_device(s::Comrade.StackedMove{T, I}, ex::ReactantEx) where {T, I}
+    fields = map(f -> device_field(f, ex), s.fields)
+    return Reactant.to_rarray(Comrade.StackedMove{T, I}(s.name, s.n, fields))
+end
+
 function Comrade.prepare_device(grid::VLBISkyModels.FourierDualDomain, ex::ReactantEx)
     gimr = @jit identity(grid.imgdomain)
     guvr = Reactant.to_rarray(grid.visdomain)

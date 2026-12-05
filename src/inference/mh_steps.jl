@@ -3,12 +3,14 @@
 export MHMoves, mh_step, mh_steps, adapt_scales!
 
 """
-    MHMoves(moves; τ = 0.1, n = 1, nmax = n)
-    MHMoves(moves, τ, n, nmax)
+    MHMoves(tpost, moves; τ = 0.1, n = 1, nmax = n)
+    MHMoves(moves, blocks, τ, n, nmax)
 
 Sweeps of Metropolis–Hastings steps of the members of the [`StackedMove`](@ref) `moves`, as
-[`mh_steps`](@ref) runs them. A single move runs as a `StackedMove` of one member.
+[`mh_steps`](@ref) runs them, on the latent points of the transformed posterior `tpost` (or
+of a [`CoordinateView`](@ref)). A single move runs as a `StackedMove` of one member.
 
+  - `blocks`: the [`MoveBlocks`](@ref) of `moves`.
   - `τ`: the step scale of each member, adapted in place by [`adapt_scales!`](@ref). A number
     gives every member that scale. Moves with a [`SignStep`](@ref) ignore it.
   - `n`: the sweeps of one call of `mh_steps`; a sweep steps every member once. It may be a
@@ -16,56 +18,56 @@ Sweeps of Metropolis–Hastings steps of the members of the [`StackedMove`](@ref
   - `nmax`: the sweeps whose random numbers `mh_steps` draws, which fixes the length of its
     statistics; `n` may change between calls up to `nmax`.
 
-The keyword constructor throws if `τ` has the wrong number of entries or `n > nmax`.
+The keyword constructor throws if `τ` has the wrong number of entries or `n > nmax`, and as
+`MoveBlocks` does.
 """
-struct MHMoves{S, T, N}
+struct MHMoves{S, B, T, N}
     moves::S
+    blocks::B
     τ::T
     n::N
     nmax::Int
 end
 
-function MHMoves(moves::StackedMove; τ = 0.1, n = 1, nmax = n)
+function MHMoves(view::CoordinateView, moves::StackedMove; τ = 0.1, n = 1, nmax = n)
     τs = τ isa Real ? fill(float(τ), length(moves)) : τ
     length(τs) == length(moves) || throw(
         ArgumentError("τ has $(length(τs)) entries for the $(length(moves)) members of $(move_name(moves))")
     )
     n <= nmax || throw(ArgumentError("n = $n sweeps exceeds nmax = $nmax"))
-    return MHMoves(moves, τs, n, nmax)
+    return MHMoves(moves, MoveBlocks(view, moves), τs, n, nmax)
 end
 
-MHMoves(move::AbstractMove; kwargs...) = MHMoves(StackedMove((move,)); kwargs...)
+MHMoves(view::CoordinateView, move::AbstractMove; kwargs...) = MHMoves(view, StackedMove((move,)); kwargs...)
+MHMoves(tpost, moves; kwargs...) = MHMoves(CoordinateView(tpost), moves; kwargs...)
 
 """
-    mh_step(ℓ, move, x, u, logu, logp) -> (x′, logp′, logα, accepted)
-    mh_step(ℓ, move, x, u, logu)
+    mh_step(ℓ, move, blocks::MoveBlocks, x, u, logu, logp) -> (x′, logp′, logα, accepted)
+    mh_step(ℓ, move, blocks::MoveBlocks, x, u, logu)
 
-One Metropolis–Hastings step of `move` from the latent point `x` of the transformed
-posterior `ℓ`, with the step `u` and the log uniform `logu`: the proposal is accepted when
-`logu < logα`, so a NaN `logα` rejects. `logp` is the log density of `ℓ` at `x`; for a
-[`likelihood_invariant`](@ref) move only its changes matter, `logα` is the change in the
-prior log density of the latent point plus the log-determinant, and the likelihood is not
-evaluated. Without `logp`, it is the log density at `x` for a move that needs it and `0.0`
-otherwise.
+One Metropolis–Hastings step of `move`, whose parameters `blocks` locates, from the latent
+point `x` of the transformed posterior `ℓ`, with the step `u` and the log uniform `logu`: the
+proposal is accepted when `logu < logα`, so a NaN `logα` rejects. `logp` is the log density
+of `ℓ` at `x`; for a [`likelihood_invariant`](@ref) move only its changes matter, `logα` is
+the change in the prior terms of the updated parameters plus the log-determinant, and neither
+`ℓ` nor the likelihood is evaluated. Without `logp`, it is the log density at `x` for a move
+that needs it and `0.0` otherwise.
 
 Returns the point after the step (`x` or the proposal), `logp` updated in the same way, `logα`,
 and whether the proposal was accepted. The step has no branch on the acceptance, so it runs
 inside a compiled or batched program with all of its arguments traced; [`mh_steps`](@ref)
 runs many steps from one generator.
 """
-function mh_step(ℓ, move, x, u, logu, logp)
-    x′, logdet = propose(move, CoordinateView(ℓ), x, u)
-    logp′ = likelihood_invariant(move) ? logp + prior_change(ℓ, x, x′) : logdensityof(ℓ, x′)
+function mh_step(ℓ, move, blocks::MoveBlocks, x, u, logu, logp)
+    x′, logdet = propose_point(move, blocks, x, u)
+    logp′ = likelihood_invariant(move) ? logp + prior_change(blocks, x, x′) : logdensityof(ℓ, x′)
     logα = logp′ - logp + logdet
     accept = logu < logα
     return ifelse.(accept, x′, x), ifelse(accept, logp′, logp), logα, accept
 end
 
-mh_step(ℓ, move, x, u, logu) =
-    mh_step(ℓ, move, x, u, logu, likelihood_invariant(move) ? 0.0 : logdensityof(ℓ, x))
-
-# The change in the prior log density of the latent point of `ℓ` from `x` to `x′`.
-prior_change(ℓ, x, x′) = _prior_delta(space(CoordinateView(ℓ)), ℓ, x, x′)
+mh_step(ℓ, move, blocks::MoveBlocks, x, u, logu) =
+    mh_step(ℓ, move, blocks, x, u, logu, likelihood_invariant(move) ? 0.0 : logdensityof(ℓ, x))
 
 """
     mh_steps(rng, ℓ, s::MHMoves, θ) -> (θ′, stats)
@@ -83,7 +85,7 @@ with one row per member and one column per sweep of the `s.nmax`. Columns past `
 """
 function mh_steps(rng::AbstractRNG, ℓ, s::MHMoves, θ)
     steps, logu = step_draws(s.moves, rng, s.τ, s.nmax)
-    return run_sweeps(ℓ, s.moves, θ, steps, logu, s.n)
+    return run_sweeps(ℓ, s.moves, s.blocks, θ, steps, logu, s.n)
 end
 
 """
@@ -101,16 +103,24 @@ draw_steps(::NormalStep, rng, τ, dims) = τ .* randn(rng, Float64, dims)
 draw_steps(::SignStep, rng, τ, dims) = ifelse.(rand(rng, Float64, dims) .< 0.5, -1.0, 1.0)
 
 # `mh_steps` from its random numbers: `n` sweeps from the columns of `steps` and `logu`; the
-# columns of `log α` past them stay NaN and nothing there is accepted. The traced loops write
-# their final state into the arrays they carry, so they work on a copy of `θ`.
-function run_sweeps(ℓ, moves, θ, steps, logu, n)
+# columns of `log α` past them stay NaN and nothing there is accepted.
+#
+# The posterior reaches the step loops only for a stack that reads the likelihood: under
+# Reactant, compiling the loops with the posterior's type costs seconds per move type. A
+# stack's `likelihood_invariant` is a type parameter, so the other branch is never compiled.
+run_sweeps(ℓ, moves, blocks, θ, steps, logu, n) =
+    sweep_loops(likelihood_invariant(moves) ? nothing : ℓ, moves, blocks, θ, steps, logu, n)
+
+# The traced loops write their final state into the arrays they carry, so they work on a copy
+# of `θ`.
+function sweep_loops(ℓ, moves, blocks, θ, steps, logu, n)
     x = copy(θ)
     lp = likelihood_invariant(moves) ? zero(eltype(x)) : logdensityof(ℓ, x)
     logα = fill!(similar(steps), NaN)
     accepted = fill!(similar(steps, Bool), false)
     @trace track_numbers = false for j in 1:n
         @trace track_numbers = false for k in 1:length(moves)
-            x, lp, a, acc = mh_step(ℓ, moves[k], x, rgetindex(steps, k, j), rgetindex(logu, k, j), lp)
+            x, lp, a, acc = mh_step(ℓ, moves[k], blocks, x, rgetindex(steps, k, j), rgetindex(logu, k, j), lp)
             rsetindex!(logα, a, k, j)
             rsetindex!(accepted, acc, k, j)
         end

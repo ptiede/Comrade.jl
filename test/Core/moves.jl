@@ -15,12 +15,8 @@ struct _SheetToy <: Comrade.AbstractMove end
 Comrade.step_distribution(::_SheetToy) = SignStep()
 Comrade.move_name(::_SheetToy) = "sheet"
 Comrade.likelihood_invariant(::_SheetToy) = true
-function Comrade.propose(::_SheetToy, cv::CoordinateView, x, s)
-    φ = @optic(_.sky.φ)
-    x′ = copy(x)
-    x′[Comrade.coords(cv, φ)] = Comrade.latent(cv, φ, Comrade.value(cv, x, φ) + 2π * s)
-    return x′, 0.0
-end
+Comrade.updates(::_SheetToy) = (@optic(_.sky.φ),)
+Comrade.propose(::_SheetToy, (b,), read, s) = (Comrade.latent(b, Comrade.value(b) + 2π * s),), 0.0
 
 struct _BadStep <: Comrade.AbstractMove end
 Comrade.step_distribution(::_BadStep) = :gaussian
@@ -64,7 +60,7 @@ end
     # the latent map is a shift with unit Jacobian
     ab(view) = CompensatedMove(
         "a_b", view, @optic(_.sky.a), @optic(_.sky.b),
-        (vb, x, x′, cv) -> vb * Comrade.value(cv, x, @optic(_.sky.a)) / Comrade.value(cv, x′, @optic(_.sky.a));
+        (vb, old, new, read) -> vb * Comrade.value(old) / Comrade.value(new);
         likelihood_invariant = true
     )
     @testset "compensated move: $(Comrade._space_name(space))" for space in (nothing, sp)
@@ -80,17 +76,17 @@ end
     lo, hi = 0.2, 5.0
     ac(logdet) = CompensatedMove(
         "a_c", view, @optic(_.sky.a), @optic(_.sky.c),
-        (vc, x, x′, cv) -> vc * Comrade.value(cv, x, @optic(_.sky.a)) / Comrade.value(cv, x′, @optic(_.sky.a));
+        (vc, old, new, read) -> vc * Comrade.value(old) / Comrade.value(new);
         logdet, likelihood_invariant = true
     )
-    function ac_logdet(vc, x, x′, cv)
-        r = Comrade.value(cv, x, @optic(_.sky.a)) / Comrade.value(cv, x′, @optic(_.sky.a))
+    function ac_logdet(vc, old, new, read)
+        r = Comrade.value(old) / Comrade.value(new)
         c′ = vc * r
         return log(r) + log((vc - lo) * (hi - vc)) - log((c′ - lo) * (hi - c′))
     end
     θc = [merge(θ, (; sky = merge(θ.sky, (; c = 1.0 + 0.5 * k)))) for (k, θ) in enumerate(θs)]
     @test check_move(ac(ac_logdet), post, θc; rng, τ = 0.01).logdet < 1.0e-6
-    @test_throws "reports logdet = 0.0, but the finite-difference Jacobian" check_move(ac((vc, x, x′, cv) -> 0.0), post, θc; rng, τ = 0.01)
+    @test_throws "reports logdet = 0.0, but the finite-difference Jacobian" check_move(ac((vc, old, new, read) -> 0.0), post, θc; rng, τ = 0.01)
 
     @testset "discrete move: $(Comrade._space_name(space))" for space in (nothing, sp)
         r = check_move(_SheetToy(), post, θs; space, rng, nprior = 400)
@@ -99,29 +95,36 @@ end
     end
 
     # each property fails with its own message
-    a_only = CompensatedMove("a_only", view, @optic(_.sky.a), @optic(_.sky.b), (vb, x, x′, cv) -> vb; likelihood_invariant = true)
+    a_only = CompensatedMove("a_only", view, @optic(_.sky.a), @optic(_.sky.b), (vb, old, new, read) -> vb; likelihood_invariant = true)
     @test Comrade.likelihood_invariant(a_only)
     @test_throws "move a_only changed the log-likelihood" check_move(a_only, post, θs; rng)
-    rwa = CompensatedMove("rw", view, @optic(_.sky.a), @optic(_.sky.b), (vb, x, x′, cv) -> vb)
+    rwa = CompensatedMove("rw", view, @optic(_.sky.a), @optic(_.sky.b), (vb, old, new, read) -> vb)
     @test !Comrade.likelihood_invariant(rwa)
     @test check_move(rwa, post, θs; rng, nprior = 400).loglikelihood == 0
     skew = CompensatedMove(
         "skew", view, @optic(_.sky.a), @optic(_.sky.b),
-        (vb, x, x′, cv) -> vb * exp(Comrade.value(cv, x, @optic(_.sky.a)) - 1)
+        (vb, old, new, read) -> vb * exp(Comrade.value(old) - 1)
     )
     @test_throws "move skew is not reversed by its reverse step" check_move(skew, post, θs; rng)
     # a random walk that does not leave the prior invariant: it moves `a` but ignores the
     # log-determinant of the b rescaling it makes
     biased = CompensatedMove(
-        "biased", view, @optic(_.sky.a), @optic(_.sky.b), (vb, x, x′, cv) -> vb .* 1.0;
-        logdet = (vb, x, x′, cv) -> 2 * (x′[1] - x[1])
+        "biased", view, @optic(_.sky.a), @optic(_.sky.b), (vb, old, new, read) -> vb .* 1.0;
+        logdet = (vb, old, new, read) -> 2 * (only(Comrade.latent(new)) - only(Comrade.latent(old)))
     )
     @test_throws "move biased reports logdet" check_move(biased, post, θs; rng)
     @test_throws "does not leave the prior invariant" check_move(
         biased, post, θs; rng, τ = 0.3, logdet_atol = Inf, nprior = 400, nsteps = 50
     )
 
-    @test_throws "lies in the block" CompensatedMove("x", view, @optic(_.sky.a), @optic(_.sky), identity)
+    @test_throws "updates (@o _.sky.a) and (@o _.sky), which share latent coordinates" CompensatedMove("x", view, @optic(_.sky.a), @optic(_.sky), identity)
+    @test_throws "move badstep updates no parameter" Comrade.MoveBlocks(view, _BadStep())
+    # a move reading a parameter it does not update
+    ra = CompensatedMove(
+        "read_a", view, @optic(_.sky.b), @optic(_.sky.c), (vc, old, new, (a,)) -> vc + Comrade.value(a) * 0;
+        reads = (@optic(_.sky.a),)
+    )
+    @test check_move(ra, post, θs; rng).reversal < 1.0e-12
     @test_throws "index 2 is outside" CompensatedMove("x", view, @optic(_.sky.a), @optic(_.sky.b), identity; index = 2)
     @test_throws "the initial_scale of move x must be positive, got 0" MoveSet(
         post, (CompensatedMove("x", view, @optic(_.sky.a), @optic(_.sky.b), identity),); initial_scale = 0
@@ -131,36 +134,42 @@ end
     @test_throws "at least one component" ComponentwiseNormalStep(0)
 end
 
-# Adds `u` to coordinate `ishift` and `-u/2` to the two coordinates from `bstart` on. When the
-# three coordinates are the latents of log-normal parameters with a common σ, the product of
-# the three parameters is unchanged.
+# Adds `u` to sky coordinate `ishift` and `-u/2` to the two from `bstart` on. When the three
+# coordinates are the latents of log-normal parameters with a common σ, the product of the
+# three parameters is unchanged.
 struct _ProductMove{I} <: Comrade.AbstractMove
     ishift::I
     bstart::I
 end
 Comrade.step_distribution(::_ProductMove) = NormalStep()
 Comrade.likelihood_invariant(::_ProductMove) = true
-function Comrade.propose(m::_ProductMove, ::CoordinateView, x, u)
+Comrade.updates(::_ProductMove) = (@optic(_.sky),)
+function Comrade.propose(m::_ProductMove, (b,), read, u)
+    x = Comrade.latent(b)
     x′ = Comrade._with_coordinate(x, m.ishift, Comrade._rget(x, m.ishift) + u)
     x′ = Comrade._with_coordinate(x′, m.bstart, Comrade._rget(x, m.bstart) - u / 2)
-    return Comrade._with_coordinate(x′, m.bstart + 1, Comrade._rget(x, m.bstart + 1) - u / 2), 0.0
+    return (Comrade._with_coordinate(x′, m.bstart + 1, Comrade._rget(x, m.bstart + 1) - u / 2),), 0.0
 end
 
-# Adds `u + δ` to coordinate `i`; only `δ = 0` is reversible.
+# Adds `u + δ` to sky coordinate `i`; only `δ = 0` is reversible.
 struct _WalkMove{I, T} <: Comrade.AbstractMove
     i::I
     δ::T
 end
 _WalkMove(i) = _WalkMove(i, 0.0)
 Comrade.step_distribution(::_WalkMove) = NormalStep()
-Comrade.propose(m::_WalkMove, ::CoordinateView, x, u) =
-    Comrade._with_coordinate(x, m.i, Comrade._rget(x, m.i) + u + m.δ), 0.0
+Comrade.updates(::_WalkMove) = (@optic(_.sky),)
+function Comrade.propose(m::_WalkMove, (b,), read, u)
+    x = Comrade.latent(b)
+    return (Comrade._with_coordinate(x, m.i, Comrade._rget(x, m.i) + u + m.δ),), 0.0
+end
 
 # Adds `2π s` to the phase `φ`, which the sky reads through `cos φ` and `sin φ`.
 struct _FlipMove <: Comrade.AbstractMove end
 Comrade.step_distribution(::_FlipMove) = SignStep()
 Comrade.likelihood_invariant(::_FlipMove) = true
-Comrade.propose(m::_FlipMove, cv::CoordinateView, x, s) = Comrade.propose(_SheetToy(), cv, x, s)
+Comrade.updates(::_FlipMove) = Comrade.updates(_SheetToy())
+Comrade.propose(m::_FlipMove, blocks, read, s) = Comrade.propose(_SheetToy(), blocks, read, s)
 
 _stack_prior() = (
     a = Dists.LogNormal(0.0, 0.3), b = Dists.LogNormal(0.0, 0.3),
@@ -200,7 +209,7 @@ _stack_prior() = (
     @testset "mh_steps: $(Comrade._space_name(space))" for space in (nothing, sp)
         tpost = isnothing(space) ? asflat(post) : Comrade.transport_to(post, space)
         x0 = Comrade.inverse(tpost, θs[1])
-        mp = MHMoves(prod; τ = [0.2, 0.3], n = 100)
+        mp = MHMoves(tpost, prod; τ = [0.2, 0.3], n = 100)
         x1, st = mh_steps(Random.Xoshiro(1), tpost, mp, x0)
         @test keys(st) == (:logα, :accepted) && size(st.logα) == size(st.accepted) == (2, 100)
         @test any(st.accepted) && !all(st.accepted)
@@ -210,46 +219,48 @@ _stack_prior() = (
 
         # `mh_step` makes the steps of `mh_steps` one at a time from the same numbers
         for s in (prod, walk)
+            b = Comrade.MoveBlocks(CoordinateView(tpost), s)
             steps, logu = Comrade.step_draws(s, Random.Xoshiro(5), [0.2, 0.3], 15)
-            xs, st = Comrade.run_sweeps(tpost, s, x0, steps, logu, 15)
+            xs, st = Comrade.run_sweeps(tpost, s, b, x0, steps, logu, 15)
             invariant = Comrade.likelihood_invariant(s)
             x, lp = x0, invariant ? 0.0 : logdensityof(tpost, x0)
             for i in 1:30
-                x, lp, a, acc = mh_step(tpost, s[mod1(i, 2)], x, steps[i], logu[i], lp)
+                x, lp, a, acc = mh_step(tpost, s[mod1(i, 2)], b, x, steps[i], logu[i], lp)
                 @test isequal(a, st.logα[i]) && acc == st.accepted[i]
             end
             @test x == xs
             @test isequal(
-                mh_step(tpost, s[2], x0, 0.1, -1.0),
-                mh_step(tpost, s[2], x0, 0.1, -1.0, invariant ? 0.0 : logdensityof(tpost, x0))
+                mh_step(tpost, s[2], b, x0, 0.1, -1.0),
+                mh_step(tpost, s[2], b, x0, 0.1, -1.0, invariant ? 0.0 : logdensityof(tpost, x0))
             )
         end
 
         # `log α` of an invariant move, from the prior alone, is the change in the full log
         # density; the walk's comes from the full log density
         for s in (prod, walk)
-            _, s1 = mh_steps(Random.Xoshiro(2), tpost, MHMoves(s; τ = 0.3), x0)
+            ms1 = MHMoves(tpost, s; τ = 0.3)
+            _, s1 = mh_steps(Random.Xoshiro(2), tpost, ms1, x0)
             steps, _ = Comrade.step_draws(s, Random.Xoshiro(2), [0.3, 0.3], 1)
-            x′, _ = Comrade.propose(s[1], CoordinateView(tpost), x0, first(steps))
+            x′, _ = Comrade.propose_point(s[1], ms1.blocks, x0, first(steps))
             ℓ0 = Comrade.logdensityof(tpost, x0)
             @test first(s1.logα) ≈ Comrade.logdensityof(tpost, x′) - ℓ0 atol = 1.0e-9 * abs(ℓ0)
         end
-        xw, sw = mh_steps(Random.Xoshiro(3), tpost, MHMoves(walk; τ = 0.05, n = 25), x0)
+        xw, sw = mh_steps(Random.Xoshiro(3), tpost, MHMoves(tpost, walk; τ = 0.05, n = 25), x0)
         @test any(sw.accepted) && xw != x0
 
-        x00 = mh_steps(rng, tpost, MHMoves(prod; n = 0), x0)[1]
+        x00 = mh_steps(rng, tpost, MHMoves(tpost, prod; n = 0), x0)[1]
         @test x00 == x0 && x00 !== x0
-        x5, s5 = mh_steps(Random.Xoshiro(1), tpost, MHMoves(prod, mp.τ, 5, 20), x0)
+        x5, s5 = mh_steps(Random.Xoshiro(1), tpost, MHMoves(prod, mp.blocks, mp.τ, 5, 20), x0)
         @test size(s5.logα) == (2, 20) && !any(isnan, s5.logα[:, 1:5])
         @test all(isnan, s5.logα[:, 6:end]) && !any(s5.accepted[:, 6:end])
 
         # a single move runs as a stack of one member
-        xa, sa = mh_steps(Random.Xoshiro(4), tpost, MHMoves(_ProductMove(1, 2); n = 3), x0)
-        xb, sb = mh_steps(Random.Xoshiro(4), tpost, MHMoves(StackedMove([_ProductMove(1, 2)]); n = 3), x0)
+        xa, sa = mh_steps(Random.Xoshiro(4), tpost, MHMoves(tpost, _ProductMove(1, 2); n = 3), x0)
+        xb, sb = mh_steps(Random.Xoshiro(4), tpost, MHMoves(tpost, StackedMove([_ProductMove(1, 2)]); n = 3), x0)
         @test xa == xb && isequal(sa, sb) && size(sa.logα) == (1, 3)
 
         # sign steps
-        mpf = MHMoves(sflip; τ = 0.5, n = 50)
+        mpf = MHMoves(tpost, sflip; τ = 0.5, n = 50)
         xflip, sfl = mh_steps(Random.Xoshiro(2), tpost, mpf, x0)
         @test any(sfl.accepted) && !all(sfl.accepted)
         cv = CoordinateView(tpost)
@@ -258,14 +269,13 @@ _stack_prior() = (
         adapt_scales!(mpf, sfl, 0)
         @test mpf.τ == [0.5]
     end
-    @test_throws "τ has 3 entries for the 2 members of stack[_ProductMove]" MHMoves(prod; τ = [0.1, 0.1, 0.1])
-    @test_throws "n = 21 sweeps exceeds nmax = 20" MHMoves(prod; n = 21, nmax = 20)
-
     # The acceptance of an invariant move never reads the likelihood, so prior draws passed
     # through `mh_steps` stay prior draws on the coordinates it changes.
     tstd = Comrade.transport_to(post, sp)
+    @test_throws "τ has 3 entries for the 2 members of stack[_ProductMove]" MHMoves(tstd, prod; τ = [0.1, 0.1, 0.1])
+    @test_throws "n = 21 sweeps exceeds nmax = 20" MHMoves(tstd, prod; n = 21, nmax = 20)
     if LONG_MOVE_TESTS
-        mpp = MHMoves(prod; τ = 1.0, n = 5)
+        mpp = MHMoves(tstd, prod; τ = 1.0, n = 5)
         prng = Random.Xoshiro(31)
         nd = 300
         moved = map(1:nd) do _
@@ -281,21 +291,21 @@ _stack_prior() = (
     end
 
     @testset "adapt_scales!" begin
-        mp = MHMoves(prod; τ = 0.1, n = 2)
+        mp = MHMoves(tstd, prod; τ = 0.1, n = 2)
         st = (logα = [0.0 NaN; -Inf -Inf], accepted = [true false; false false])
         @test adapt_scales!(mp, st, 0; target_accept = 0.45) === mp
         @test mp.τ ≈ 0.1 .* [exp(0.55), exp(-0.45)] .* exp(-0.45 / 2^0.6)
-        mp = MHMoves(prod; τ = 0.1)
+        mp = MHMoves(tstd, prod; τ = 0.1)
         adapt_scales!(mp, st, 3)
         @test mp.τ ≈ 0.1 .* exp.([0.55, -0.45] ./ 4^0.6)
         # only the first `n` sweeps of `stats` are steps
         τ = copy(mp.τ)
-        adapt_scales!(MHMoves(prod, mp.τ, 0, 2), st, 0)
+        adapt_scales!(MHMoves(prod, mp.blocks, mp.τ, 0, 2), st, 0)
         @test mp.τ == τ
 
         # from too large a scale, warmup shrinks every member's scale; the latent prior is
         # N(0, I), so the scales settle near 2
-        mp = MHMoves(prod; τ = 8.0, n = 25)
+        mp = MHMoves(tstd, prod; τ = 8.0, n = 25)
         x = Comrade.inverse(tstd, θs[2])
         for i in 1:20
             x, s = mh_steps(rng, tstd, mp, x)
@@ -330,14 +340,15 @@ end
     end
 end
 
-# `move` without its `likelihood_invariant` flag.
-struct _NotInvariant{M} <: Comrade.AbstractMove
-    move::M
+# Updates `a` and `b`, which may overlap; adds `u` to the first coordinate of `a`.
+struct _TwiceMove{O, P} <: Comrade.AbstractMove
+    a::O
+    b::P
 end
-Comrade.step_distribution(w::_NotInvariant) = Comrade.step_distribution(w.move)
-Comrade.move_name(::_NotInvariant) = "not_invariant"
-Comrade.propose(w::_NotInvariant, cv::CoordinateView, x, u) = Comrade.propose(w.move, cv, x, u)
-Comrade.component_coords(w::_NotInvariant) = Comrade.component_coords(w.move)
+Comrade.step_distribution(::_TwiceMove) = NormalStep()
+Comrade.move_name(::_TwiceMove) = "twice"
+Comrade.likelihood_invariant(::_TwiceMove) = true
+Comrade.propose(m::_TwiceMove, (a, b), read, u) = (Comrade.latent(a) .+ u, Comrade.latent(b)), 0.0
 
 mutable struct _MovesState
     position::Vector{Float64}
@@ -369,6 +380,32 @@ end
     cpost = VLBIPosterior(_moves_gm_sky(), cins, _moves_gm_data())
     @test_throws "is not a non-centered real-line chain" chain_hyper_moves(CoordinateView(cpost), @optic(_.instrument.lg))
     @test_throws "power must be positive" flux_gain_move(CoordinateView(post); flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg), power = 0)
+
+    @testset "prior change over the changed parameters" begin
+        view = CoordinateView(post)
+        fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
+        hm = chain_hyper_moves(view, @optic(_.instrument.lg))
+        sheet = phase_sheet_moves(view, @optic(_.instrument.gp))
+        @test Comrade.updates(fg) == (@optic(_.sky.f1), @optic(_.instrument.lg))
+        @test Comrade.updates(_SheetToy()) == (@optic(_.sky.φ),)
+        tflat = view.tbase
+        x = Comrade.inverse(tflat, θs[1])
+        logprior(x) = last(Comrade.latent_pfwd_and_logdensity(tflat.transform, x))
+        for (m, u) in ((fg, 0.1), (hm[1], 0.1), (sheet[1], 1.0))
+            b = Comrade.MoveBlocks(view, m)
+            x′, _ = Comrade.propose_point(m, b, x, u)
+            @test Comrade.prior_change(b, x, x′) ≈ logprior(x′) - logprior(x) rtol = 1.0e-10
+        end
+        # each updated parameter contributes the change in its own prior term
+        two = _TwiceMove(@optic(_.sky.f1), @optic(_.sky.σ1))
+        b2 = Comrade.MoveBlocks(view, two)
+        @test length(b2.terms) == 2
+        x′, _ = Comrade.propose_point(two, b2, x, 0.1)
+        @test Comrade.prior_change(b2, x, x′) ≈ logprior(x′) - logprior(x) rtol = 1.0e-10
+        @test_throws "move twice updates (@o _.sky.f1) and (@o _.sky), which share latent coordinates" MoveSet(
+            post, (_TwiceMove(@optic(_.sky.f1), @optic(_.sky)),)
+        )
+    end
 
     @testset "MoveSet" begin
         view = CoordinateView(post)
@@ -419,8 +456,8 @@ end
         @test_logs (:info, r"moves after warmup \(1 call, ") ms(st.position, tflat, Random.Xoshiro(6); adapt = true)
         # a call that accepts nothing leaves the position unchanged
         never = CompensatedMove(
-            "never", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, x, x′, cv) -> v;
-            logdet = (vb, x, x′, cv) -> -Inf
+            "never", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, old, new, read) -> v;
+            logdet = (vb, old, new, read) -> -Inf
         )
         @test MoveSet(post, (never,))(x0, tflat, Random.Xoshiro(7); adapt = false) == x0
 
@@ -445,7 +482,7 @@ end
             # The acceptance never reads the likelihood, so prior draws passed through the
             # MoveSet stay prior draws on the stepped hyperparameter coordinates.
             msp = MoveSet(post, (hm,); space = sp, rounds = 10, initial_scale = 1.0)
-            idx = [m.shift for m in hm]
+            idx = Comrade.coords(vs, @optic(_.instrument.lg))[[m.shift for m in hm]]
             prng = Random.Xoshiro(31)
             nd = 300
             moved = map(1:nd) do _
@@ -473,15 +510,15 @@ end
         @test_throws "every move must be an AbstractMove or a StackedMove, got a Int64" MoveSet(post, (fg, 1))
 
         # during sampling a call is `mh_steps` with the entry's scales and sweeps
-        rw = CompensatedMove("f1_rw", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, x, x′, cv) -> v)
+        rw = CompensatedMove("f1_rw", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, old, new, read) -> v)
         msf = MoveSet(post, (rw,); rounds = 7)
         xf0 = Comrade.inverse(tflat, θs[2])
         xf = msf(copy(xf0), tflat, Random.Xoshiro(4); adapt = false)
-        xq, sq = mh_steps(Random.Xoshiro(4), tflat, MHMoves(rw; τ = 0.1, n = 7), xf0)
+        xq, sq = mh_steps(Random.Xoshiro(4), tflat, MHMoves(tflat, rw; τ = 0.1, n = 7), xf0)
         @test xf == xq && xf != xf0
         @test only(move_summary(msf)).sampling.accepted == count(sq.accepted)
 
-        lgonly = CompensatedMove("lg_only", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, x, x′, cv) -> v; likelihood_invariant = true)
+        lgonly = CompensatedMove("lg_only", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, old, new, read) -> v; likelihood_invariant = true)
         @test_throws "move lg_only changed the log-likelihood" MoveSet(post, (lgonly,); θ0 = θs[1])
     end
 end

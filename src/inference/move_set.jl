@@ -102,32 +102,28 @@ function MoveSet(
     all(a -> 0 < a < 1, ta) ||
         throw(ArgumentError("target_accept must lie in (0, 1), got $ta"))
     τ0 = _per_move(initial_scale, n, "initial_scale")
+    view = CoordinateView(post, space)
     entries = map(stacks, Tuple(r), Tuple(τ0)) do s, rj, τj
-        adapts_scale(step_distribution(s)) || return MHMoves(s; τ = NaN, n = rj)
+        adapts_scale(step_distribution(s)) || return MHMoves(view, s; τ = NaN, n = rj)
         (τj isa Real && τj > 0) || throw(
             ArgumentError("the initial_scale of move $(move_name(s)) must be positive, got $τj")
         )
-        return MHMoves(s; τ = Float64(τj), n = rj)
+        return MHMoves(view, s; τ = Float64(τj), n = rj)
     end
-    view = CoordinateView(post, space)
-    invariant = filter(likelihood_invariant, stacks)
-    (!isempty(invariant) && space isa PT.StdNormal) && _check_std_density(view)
+    (any(likelihood_invariant, stacks) && space isa PT.StdNormal) && _check_std_density(view)
     if !isnothing(θ0)
         x0 = inverse(view.tbase, θ0)
-        for s in invariant, m in s
-            _check_invariance(m, view, x0; step = _draw_step(step_distribution(m), rng, 0.1))
+        for e in entries
+            likelihood_invariant(e.moves) || continue
+            for m in e.moves
+                _check_invariance(m, e.blocks, view, x0; step = _draw_step(step_distribution(m), rng, 0.1))
+            end
         end
     end
     return MoveSet(
         entries, view, Float64.(ta), zeros(Int, n), start_recording(recorder, entries), Ref{Any}(nothing)
     )
 end
-
-# The change of the latent prior log density of `tb` (in the latent space `space`) from `x`
-# to `x′`: `log N(x; 0, I)` in the StdNormal space, which `_check_std_density` verifies.
-_prior_delta(::PT.StdNormal, tb, x, x′) = -sum((x′ .- x) .* (x′ .+ x)) / 2
-_prior_delta(space, tb, x, x′) = _latent_logprior(tb, x′) - _latent_logprior(tb, x)
-_latent_logprior(tb, x) = last(latent_pfwd_and_logdensity(tb.transform, x))
 
 # Throws unless the StdNormal log density of `view` is the log-likelihood plus
 # `log N(x; 0, I)`, up to a constant.
@@ -148,15 +144,15 @@ function _check_std_density(view::CoordinateView; rtol::Real = 1.0e-8)
     return nothing
 end
 
-# The change in the log-likelihood when `move` proposes from `x` with `step` (by default drawn
+# The change in the log-likelihood when `move`, located by `blocks`, proposes from `x` with `step` (by default drawn
 # from `rng` at scale 0.1); throws if it exceeds `rtol` relative to the log-likelihood.
 function _check_invariance(
-        move::AbstractMove, view::CoordinateView, x;
+        move::AbstractMove, blocks::MoveBlocks, view::CoordinateView, x;
         rng::AbstractRNG = Random.default_rng(), step = _draw_step(_step_distribution(move), rng, 0.1),
         rtol::Real = 1.0e-8
     )
     tb = view.tbase
-    x′, _ = propose(move, view, x, step)
+    x′, _ = propose_point(move, blocks, x, step)
     l0 = loglikelihood(tb.lpost, transform(tb, x))
     l1 = loglikelihood(tb.lpost, transform(tb, x′))
     abs(l1 - l0) <= rtol * (abs(l0) + 1) || error(
@@ -444,7 +440,7 @@ function check_moveset(
     foreach((a, b) -> copyto!(a.τ, b.τ), run.entries, ms.entries)
     xs = prior_sample(rng, view.tbase, 10)
     moved = [
-        let (changed, direction) = _first_change(e.moves[k], view, step_distribution(e.moves), xs, rng, e.τ[k])
+        let (changed, direction) = _first_change(e.moves[k], e.blocks, step_distribution(e.moves), xs, rng, e.τ[k])
                 _spread(changed, ncoords), direction
             end
             for e in ms.entries for k in _spread(1:length(e.moves), ncoords)

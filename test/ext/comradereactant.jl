@@ -220,7 +220,7 @@ end
 
     # MoveSet between NUTS chunks on a device position proposes every round
     rwmove = CompensatedMove(
-        "f1_rw", CoordinateView(post_cpu, sp), @optic(_.sky.f1), @optic(_.sky.f2), (v, x, x′, cv) -> v
+        "f1_rw", CoordinateView(post_cpu, sp), @optic(_.sky.f1), @optic(_.sky.f2), (v, old, new, read) -> v
     )
     ms = MoveSet(post_cpu, (rwmove,); space = sp, rounds = 4)
     mdir = mktempdir()
@@ -238,9 +238,9 @@ end
     # recompile.
     mview = CoordinateView(post_cpu, sp)
     c = [1.0]
-    scaled(v, x, x′, cv) = v * sum(c)
+    scaled(v, old, new, read) = v * sum(c)
     move(name, shift) = CompensatedMove(name, mview, shift, @optic(_.sky.f2), scaled)
-    stacked = StackedMove([move("fτ", @optic(_.sky.f1)), move("fτ", @optic(_.sky.τ1))]; name = "fτ")
+    stacked = StackedMove([move("fτ", @optic(_.sky.τ1)), move("fτ", @optic(_.sky.τ1))]; name = "fτ")
     drounds = [6, 3, 4]
     msd = MoveSet(post_cpu, (move("f1", @optic(_.sky.f1)), stacked, move("ξ1", @optic(_.sky.ξ1))); space = sp, rounds = drounds)
     tdev = Comrade.transport_to(post, sp)
@@ -259,7 +259,7 @@ end
     # do not enter the sky.
     post_u = VLBIPosterior(SkyModel(test_model, merge(gprior, (u = VLBIGaussian(0.0, 1.0), w = VLBIGaussian(0.0, 1.0))), g), vis; admode = nothing)
     uview = CoordinateView(post_u, sp)
-    keep(v, x, x′, cv) = v
+    keep(v, old, new, read) = v
     umove = CompensatedMove("u", uview, @optic(_.sky.u), @optic(_.sky.f2), keep; likelihood_invariant = true)
     wmove = CompensatedMove("w", uview, @optic(_.sky.w), @optic(_.sky.f2), keep; likelihood_invariant = true)
     tdev_u = Comrade.transport_to(Comrade.prepare_device(post_u, ReactantEx()), sp)

@@ -19,16 +19,16 @@ Each field of the member type is stored once:
 `s[k]` rebuilds member `k`, so the member type needs a constructor taking all its fields in
 order. `name` labels the stack in statistics and errors.
 
-Throws if `moves` is empty, if the moves differ in type or in
-[`likelihood_invariant`](@ref), if a field does not stack, or if a member cannot be rebuilt
-from its fields.
+Throws if `moves` is empty, if the moves differ in type, in
+[`likelihood_invariant`](@ref), [`updates`](@ref) or [`reads`](@ref), if a field does not
+stack, or if a member cannot be rebuilt from its fields.
 """
-struct StackedMove{T, F <: NamedTuple}
+struct StackedMove{T, I, F <: NamedTuple}
     name::String
     n::Int
     fields::F
-    function StackedMove{T}(name, n, fields::F) where {T, F}
-        return new{T, F}(name, n, fields)
+    function StackedMove{T, I}(name, n, fields::F) where {T, I, F}
+        return new{T, I, F}(name, n, fields)
     end
 end
 
@@ -49,11 +49,18 @@ function StackedMove(moves; name = nothing)
                 "moves of a StackedMove must agree in likelihood_invariant: members 1 and $k differ"
             )
         )
+        isequal((updates(m), reads(m)), (updates(m1), reads(m1))) || throw(
+            ArgumentError(
+                "moves of a StackedMove must update and read the same parameters: members 1 " *
+                    "and $k differ"
+            )
+        )
     end
     fields = NamedTuple{fieldnames(T)}(
         map(f -> stack_field(f, [getfield(m, f) for m in moves]), fieldnames(T))
     )
-    s = StackedMove{T}(something(name, "stack[$(nameof(T))]"), length(moves), fields)
+    I = likelihood_invariant(m1)
+    s = StackedMove{T, I}(something(name, "stack[$(nameof(T))]"), length(moves), fields)
     check_rebuild(s, m1)
     return s
 end
@@ -116,5 +123,7 @@ Base.eltype(::Type{<:StackedMove{T}}) where {T} = T
 Base.iterate(s::StackedMove, k = 1) = k > length(s) ? nothing : (s[k], k + 1)
 
 move_name(s::StackedMove) = s.name
-likelihood_invariant(s::StackedMove) = likelihood_invariant(s[1])
+likelihood_invariant(::StackedMove{T, I}) where {T, I} = I
 step_distribution(s::StackedMove) = step_distribution(s[1])
+
+MoveBlocks(view::CoordinateView, s::StackedMove) = MoveBlocks(view, s[1])

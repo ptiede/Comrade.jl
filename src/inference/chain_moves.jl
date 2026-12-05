@@ -44,13 +44,10 @@ end
 step_distribution(::PhaseSheetMove) = SignStep()
 likelihood_invariant(::PhaseSheetMove) = true
 
-function propose(m::PhaseSheetMove, view::CoordinateView, x, u)
-    t, r = locate(view, m.optic)
-    v = _block_value(t, x[r])
+function propose(m::PhaseSheetMove, (b,), read, u)
+    v = value(b)
     v′ = Accessors.modify(g -> g .+ (2π * u) .* m.mask, v, chain_values(v))
-    x′ = copy(x)
-    x′[r] = _latent_vector(_block_latent_like(t, v′, x))
-    return x′, zero(eltype(x))
+    return (latent(b, v′),), zero(eltype(latent(b)))
 end
 
 """
@@ -68,6 +65,7 @@ function phase_sheet_moves(view::CoordinateView, o)
     params = chain_params(v)(v)
     fx = _fixed_chain_points(view, o)
     moves = PhaseSheetMove{typeof(o), Vector{Float64}}[]
+    blocks = MoveBlocks(view, PhaseSheetMove(o, zeros(length(params))))
     for (s, I) in _site_points(params)
         free = [j for j in eachindex(I) if !fx[I[j]]]
         for j in free
@@ -75,7 +73,7 @@ function phase_sheet_moves(view::CoordinateView, o)
             mask[_shift_span(fx, I, j)] .= 1
             push!(moves, PhaseSheetMove(o, mask))
         end
-        isempty(free) || _check_real_line(moves[end - length(free) + 1], view, s)
+        isempty(free) || _check_real_line(moves[end - length(free) + 1], blocks, view, s)
     end
     isempty(moves) && throw(ArgumentError("the phase chain $(repr(o)) has no free point"))
     return StackedMove(moves; name = "phase_sheet[$(last(fieldpath(o)))]")
@@ -83,9 +81,9 @@ end
 
 # Throws unless a 2π shift of site `s` survives the round trip through the chain's transform,
 # which fails for a wrapped chain.
-function _check_real_line(m::PhaseSheetMove, view::CoordinateView, s)
+function _check_real_line(m::PhaseSheetMove, blocks::MoveBlocks, view::CoordinateView, s)
     x = zeros(dimension(view.tbase))
-    x′, _ = propose(m, view, x, 1.0)
+    x′, _ = propose_point(m, blocks, x, 1.0)
     v, v′ = value(view, x, m.optic), value(view, x′, m.optic)
     shifted = chain_values(v)(v) .+ 2π .* m.mask
     back = chain_values(v′)(v′)
@@ -126,16 +124,14 @@ step_distribution(::FluxGainMove) = NormalStep()
 move_name(::FluxGainMove) = "flux_gain"
 likelihood_invariant(::FluxGainMove) = true
 
-function propose(m::FluxGainMove, view::CoordinateView, x, u)
-    tf, rf = locate(view, m.flux)
-    i = first(rf)
-    x′ = _with_coordinate(x, i, _rget(x, i) + u)
-    c = log(_block_value(tf, x′[rf]) / _block_value(tf, x[rf])) / m.power
-    tg, rg = locate(view, m.gains)
-    g = _block_value(tg, x[rg])
+function propose(m::FluxGainMove, (bf, bg), read, u)
+    y = latent(bf)
+    i = firstindex(y)
+    y′ = _with_coordinate(y, i, _rget(y, i) + u)
+    c = log(value(bf, y′) / value(bf)) / m.power
+    g = value(bg)
     g′ = Accessors.modify(v -> v .- c, g, chain_values(g))
-    x′[rg] = _latent_vector(_block_latent_like(tg, g′, x′))
-    return x′, zero(eltype(x))
+    return (y′, latent(bg, g′)), zero(eltype(y))
 end
 
 """
@@ -144,21 +140,22 @@ end
 The [`FluxGainMove`](@ref) trading the flux `flux` against the gains `gains`, both optics,
 such as `@optic _.sky.f1` and `@optic _.instrument.lg`.
 
-Throws if `power` is not positive or if `flux` or `gains` is not a parameter of `view`.
+Throws if `power` is not positive, if `flux` or `gains` is not a parameter of `view`, or if
+they share latent coordinates.
 """
 function flux_gain_move(view::CoordinateView; flux, gains, power::Real = 2)
     power > 0 || throw(ArgumentError("power must be positive, got $power"))
-    locate(view, flux)
-    locate(view, gains)
-    return FluxGainMove(flux, gains, float(power))
+    m = FluxGainMove(flux, gains, float(power))
+    MoveBlocks(view, m)
+    return m
 end
 
 """
     ChainHyperMove(optic, shift, whitened, chains)
 
 A move of one fitted hyperparameter `h` (one field of one site) of the Gauss–Markov chain term
-`optic`, with a [`NormalStep`](@ref): the latent coordinate `shift` of `h` moves by the
-step, and the term's whitened chain coordinates `z` (where the 0/1 vector `whitened`, over the
+`optic`, with a [`NormalStep`](@ref): the latent coordinate of `h`, the `shift`-th of the
+term, moves by the step, and the term's whitened chain coordinates `z` (where the 0/1 vector `whitened`, over the
 term's latent coordinates, is 1) are recomputed so that the chain values `g`, and with them
 the likelihood, stay the same. With the chain density `log p(g | h)` summed over the term's
 chain specs numbered `chains`, the
@@ -177,18 +174,15 @@ likelihood_invariant(::ChainHyperMove) = true
 
 _chain_logpdf(t, chains, g, hp) = sum(chain_term(t.dists.chains[i], g, hp) for i in chains)
 
-function propose(m::ChainHyperMove, view::CoordinateView, x, u)
-    t, r = locate(view, m.optic)
-    x′ = _with_coordinate(x, m.shift, _rget(x, m.shift) + u)
-    y = x[r]
-    v = _block_value(t, y)
-    h′ = _block_value(t, x′[r]).hyperparams
-    z′ = _block_latent_like(t, (@set v.hyperparams = h′), x)
+function propose(m::ChainHyperMove, (b,), read, u)
+    t, y = b.node, latent(b)
+    v = value(b)
+    h′ = value(b, _with_coordinate(y, m.shift, _rget(y, m.shift) + u)).hyperparams
+    z′ = latent(b, @set v.hyperparams = h′)
     g = parent(v.params)
     logdet = _chain_logpdf(t, m.chains, g, h′) - _chain_logpdf(t, m.chains, g, v.hyperparams) +
         (sum(m.whitened .* z′ .^ 2) - sum(m.whitened .* y .^ 2)) / 2
-    x′[r] = z′
-    return x′, logdet
+    return (z′,), logdet
 end
 
 # The latent coordinates of each chain spec: after the hyperparameters, one contiguous
@@ -260,6 +254,6 @@ function chain_hyper_moves(view::CoordinateView, o)
     for i in ix
         whitened[blocks[i] .- (first(r) - 1)] .= 1
     end
-    moves = [ChainHyperMove(o, j, whitened, Tuple(ix)) for j in r[1:nh]]
+    moves = [ChainHyperMove(o, j, whitened, Tuple(ix)) for j in 1:nh]
     return StackedMove(moves; name = "chain_hyper[$(last(fieldpath(o)))]")
 end
