@@ -1,8 +1,9 @@
 using Random
 import Distributions as Dists
 
-# Geweke joint-distribution tests (`check_move` with `ngeweke`, and `check_moveset`) of every
-# move kind.
+# Geweke joint-distribution tests of every move kind.
+
+include(joinpath(@__DIR__, "geweke_utils.jl"))
 
 # `move` with the sign of its log-determinant flipped.
 struct _FlippedLogdet{M} <: Comrade.AbstractMove
@@ -80,11 +81,11 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
             likelihood_invariant = true
         )
         rw = CompensatedMove("a_rw", view, @optic(_.sky.a), @optic(_.sky.b), (vb, old, new, read) -> vb)
-        @test _passes(check_move(ab, post, θs; space, rng, τ = 0.3, kw...))
-        @test _passes(check_move(rw, post, θs; space, rng, kw...))
-        @test _passes(check_move(_SheetToy(), post, θs; space, rng, kw...))
+        @test _passes(geweke_test(ab, post, θs; space, rng, τ = 0.3, kw...))
+        @test _passes(geweke_test(rw, post, θs; space, rng, kw...))
+        @test _passes(geweke_test(_SheetToy(), post, θs; space, rng, kw...))
         @test_throws "is not reversed by its reverse step" check_move(_Drift(rw, 0.05), post, θs; space, rng)
-        @test_throws "does not leave the posterior invariant" check_move(_Drift(rw, 0.05), post, θs; space, rng, rtol = Inf, kw...)
+        @test_throws "does not leave the posterior invariant" geweke_test(_Drift(rw, 0.05), post, θs; space, rng, kw...)
     end
 
     @testset "stacked moves: $(Comrade._space_name(space))" for space in (nothing, sp)
@@ -95,8 +96,8 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         θs = [prior_sample(rng, post) for _ in 1:2]
         prod = StackedMove([_ProductMove(1, 2), _ProductMove(3, 1)])
         walk = StackedMove([_WalkMove(1), _WalkMove(4)])
-        @test all(_passes, check_move(prod, post, θs; space, rng, τ = 0.3, kw...))
-        @test all(_passes, check_move(walk, post, θs; space, rng, kw...))
+        @test all(_passes, geweke_test(prod, post, θs; space, rng, τ = 0.3, kw...))
+        @test all(_passes, geweke_test(walk, post, θs; space, rng, kw...))
     end
 
     post = VLBIPosterior(_moves_gm_sky(), _geweke_instrument(), _moves_gm_data())
@@ -105,9 +106,9 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
     @testset "chain moves: $(Comrade._space_name(space))" for space in (nothing, sp)
         view = CoordinateView(post, space)
         fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
-        @test _passes(check_move(fg, post, θs; space, rng, kw...))
+        @test _passes(geweke_test(fg, post, θs; space, rng, kw...))
         # A sheet on its correct branch rarely moves, so its acceptance has no floor.
-        r = check_move(phase_sheet_moves(view, @optic(_.instrument.gp))[2], post, θs; space, rng, kw...)
+        r = geweke_test(phase_sheet_moves(view, @optic(_.instrument.gp))[2], post, θs; space, rng, kw...)
         @test all(<=(r.geweke_critical), r.geweke)
     end
 
@@ -116,11 +117,11 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
         hm = chain_hyper_moves(view, @optic(_.instrument.lg))
         @testset "member $k" for k in (1, length(hm))
-            @test _passes(check_move(hm[k], post, θs; space, rng, τ = 0.5, kw...))
+            @test _passes(geweke_test(hm[k], post, θs; space, rng, τ = 0.5, kw...))
         end
         sheet = phase_sheet_moves(view, @optic(_.instrument.gp))
         @test _passes(
-            check_moveset(
+            geweke_test(
                 MoveSet(
                     post, (fg, sheet, hm); space, rounds = [2, 1, 1],
                     initial_scale = [0.05, nothing, 0.5]
@@ -131,7 +132,6 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
     vs = CoordinateView(post, sp)
     fgs = flux_gain_move(vs; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
     hm = chain_hyper_moves(vs, @optic(_.instrument.lg))
-    @test_throws "ngeweke must be positive" check_moveset(MoveSet(post, (fgs,); space = sp); ngeweke = 0)
 
     rpost = VLBIPosterior(_moves_gm_sky(), _geweke_sefd_instrument(), _moves_gm_data())
     rview = CoordinateView(rpost, sp)
@@ -139,17 +139,17 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
     rhm = chain_hyper_moves(rview, @optic(_.instrument.gp))
     @testset "SEFD-referenced chain: member $k" for k in (1, length(rhm))
         m = rhm[k]
-        @test _passes(check_move(m, rpost, rθs; space = sp, rng, τ = 0.5, kw...))
+        @test _passes(geweke_test(m, rpost, rθs; space = sp, rng, τ = 0.5, kw...))
     end
 
     @testset "broken moves fail" begin
-        @test_throws "does not leave the posterior invariant" check_move(
-            _FlippedLogdet(first(hm)), post, θs; space = sp, rng, τ = 0.5, logdet_atol = Inf, kw...
+        @test_throws "does not leave the posterior invariant" geweke_test(
+            _FlippedLogdet(first(hm)), post, θs; space = sp, rng, τ = 0.5, kw...
         )
-        @test_throws "does not leave the posterior invariant" check_move(
-            _Drift(fgs, 0.025), post, θs; space = sp, rng, τ = 0.05, rtol = Inf, kw...
+        @test_throws "does not leave the posterior invariant" geweke_test(
+            _Drift(fgs, 0.025), post, θs; space = sp, rng, τ = 0.05, kw...
         )
         liar = CompensatedMove("liar", vs, @optic(_.sky.f1), @optic(_.instrument.lg), (vb, old, new, read) -> vb; likelihood_invariant = true)
-        @test_throws "the kernel of liar does not leave the posterior invariant" check_move(liar, post, θs; space = sp, rng, rtol = Inf, kw...)
+        @test_throws "the kernel of liar does not leave the posterior invariant" geweke_test(liar, post, θs; space = sp, rng, kw...)
     end
 end

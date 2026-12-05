@@ -215,7 +215,6 @@ Comrade.FluxGainMove
 Comrade.flux_gain_move
 Comrade.CoordinateView
 Comrade.check_move
-Comrade.check_moveset
 Comrade.MoveCounts
 Comrade.move_summary
 Comrade.move_seconds

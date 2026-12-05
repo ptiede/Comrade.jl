@@ -1,8 +1,6 @@
-# Running moves on a sampler's position: `MoveSet`, its statistics and its joint-distribution
-# test.
+# Running moves on a sampler's position: `MoveSet` and its statistics.
 
-export MoveSet, MoveCounts, move_summary, move_seconds, check_moveset, update_moves!,
-    move_state, restore_moves!
+export MoveSet, MoveCounts, move_summary, move_seconds, update_moves!, move_state, restore_moves!
 
 const _Counts = @NamedTuple{proposed::Vector{Int}, accepted::Vector{Int}}
 
@@ -374,79 +372,4 @@ function restore_moves!(ms::MoveSet{<:Tuple, <:CoordinateView, MoveCounts}, stat
         end
     end
     return ms
-end
-
-# The KS statistics and their critical value of Geweke's joint-distribution test of the
-# kernel of one call of `ms` (see `check_move`) on the latent coordinates `idx`, the
-# projections onto the vectors `dirs` and the log-likelihood, and the acceptance rate of
-# each move; an error if a statistic exceeds the critical value.
-function _check_geweke(ms::MoveSet, idx, dirs, n, steps, ks_alpha, rng)
-    tbase = ms.view.tbase
-    post = tbase.lpost
-    isnothing(post.dataimg) || throw(
-        ArgumentError("the joint-distribution test cannot simulate the image data of the posterior")
-    )
-    function with_data(θ)
-        data = simulate_observation(rng, post, θ)
-        return setproperties(post, (; data, lklhds = map(makelikelihood, data)))
-    end
-    moved = map(1:n) do _
-        θ = prior_sample(rng, post)
-        x = inverse(tbase, θ)
-        py = with_data(θ)
-        for t in 1:steps
-            t > 1 && (py = with_data(transform(tbase, x)))
-            x = ms(x, TransformedVLBIPosterior(py, tbase.transform), rng; adapt = false)
-        end
-        return vcat(x[idx], dot.(dirs, Ref(x)), loglikelihood(py, transform(tbase, x)))
-    end
-    fresh = map(1:n) do _
-        θ = prior_sample(rng, post)
-        x = inverse(tbase, θ)
-        return vcat(x[idx], dot.(dirs, Ref(x)), loglikelihood(with_data(θ), θ))
-    end
-    ks = [_ks_statistic(getindex.(moved, k), getindex.(fresh, k)) for k in eachindex(first(fresh))]
-    crit = _ks_critical(ks_alpha, length(ks), n)
-    all(<=(crit), ks) || error(
-        "the kernel of $(join(map(e -> move_name(e.moves), ms.entries), ", ")) does not leave the posterior " *
-            "invariant: KS statistics $(round.(ks; digits = 3)) on coordinates $idx, " *
-            "$(length(dirs)) move directions and the log-likelihood against a critical " *
-            "value $(round(crit; digits = 3))"
-    )
-    return ks, crit, [sum(c.sampling.accepted) / sum(c.sampling.proposed) for c in ms.recorder.counts]
-end
-
-"""
-    check_moveset(ms::MoveSet; ngeweke, geweke_steps = 10, rng = Random.default_rng(),
-                  ncoords = 5, ks_alpha = 1e-3) -> NamedTuple
-
-Geweke's joint-distribution test (see [`check_move`](@ref)) of one call of `ms` at its current
-step scales, with `ngeweke` replicates of `geweke_steps` steps. For up to `ncoords` members of
-each entry, it compares up to `ncoords` of the coordinates the member changes and the position
-along the member's direction. Returns `geweke`, `geweke_critical` and `geweke_accept` (one
-rate per entry). Throws if a KS statistic exceeds its critical value.
-"""
-function check_moveset(
-        ms::MoveSet; ngeweke::Integer, geweke_steps::Integer = 10,
-        rng::AbstractRNG = Random.default_rng(), ncoords::Integer = 5, ks_alpha::Real = 1.0e-3
-    )
-    ngeweke > 0 || throw(ArgumentError("ngeweke must be positive, got $ngeweke"))
-    view = ms.view
-    post = view.tbase.lpost
-    run = MoveSet(
-        post, map(e -> e.moves, ms.entries); space = space(view), rounds = [e.n for e in ms.entries],
-        target_accept = ms.target_accept
-    )
-    foreach((a, b) -> copyto!(a.τ, b.τ), run.entries, ms.entries)
-    xs = prior_sample(rng, view.tbase, 10)
-    moved = [
-        let (changed, direction) = _first_change(e.moves[k], e.blocks, step_distribution(e.moves), xs, rng, e.τ[k])
-                _spread(changed, ncoords), direction
-            end
-            for e in ms.entries for k in _spread(1:length(e.moves), ncoords)
-    ]
-    idx = sort!(unique(reduce(vcat, first.(moved))))
-    geweke, geweke_critical, geweke_accept =
-        _check_geweke(run, idx, collect(last.(moved)), ngeweke, geweke_steps, ks_alpha, rng)
-    return (; geweke, geweke_critical, geweke_accept)
 end

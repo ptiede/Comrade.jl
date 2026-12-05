@@ -439,7 +439,7 @@ end
 """
     check_move(move, post, θs; space = nothing, rng = Random.default_rng(), τ = 0.1,
                rtol = 1e-8, h = 1e-6, logdet_atol = 1e-5, nprior = 0, nsteps = 5,
-               ncoords = 5, ks_alpha = 1e-3, ngeweke = 0, geweke_steps = 10) -> NamedTuple
+               ncoords = 5, ks_alpha = 1e-3) -> NamedTuple
 
 Test `move` on `post` in the latent space `space`, at each parameter point in `θs`, with steps
 at scale `τ`. Throws an error naming the first failed check:
@@ -449,29 +449,18 @@ at scale `τ`. Throws an error naming the first failed check:
   - log-determinant: `logdet` matches a finite-difference Jacobian (step `h`);
   - invariance: if [`likelihood_invariant`](@ref)`(move)`, the log-likelihood is unchanged.
 
-Two optional tests compare samples with two-sample Kolmogorov–Smirnov tests at level
-`ks_alpha`, on up to `ncoords` of the coordinates the move changes:
+With `nprior > 0`, `nprior` prior draws each take `nsteps` steps of the move targeting the
+prior, and are compared with fresh prior draws by two-sample Kolmogorov–Smirnov tests at level
+`ks_alpha`, on up to `ncoords` of the coordinates the move changes.
 
-  - `nprior > 0`: `nprior` prior draws each take `nsteps` steps of the move targeting the
-    prior, and are compared with fresh prior draws.
-  - `ngeweke > 0`: Geweke's (2004) joint-distribution test of the kernel [`MoveSet`](@ref)
-    runs. Each of `ngeweke` replicates draws parameters from the prior and data from the model
-    ([`simulate_observation`](@ref)), then alternates `geweke_steps` move steps with new data.
-    The results are compared with fresh draws of parameters and data, also along the move's
-    direction and on the log-likelihood. Data stored in the move is not rebuilt for the new
-    data.
-
-Returns the largest reversal error, log-determinant error and log-likelihood change; the KS
-statistics `ks` and `geweke` with their critical values; and `geweke_accept`, the acceptance
-rate in the Geweke test. A move that rarely moves passes the Geweke test untested, so check
-that `geweke_accept` is not near zero.
+Returns the largest reversal error, log-determinant error and log-likelihood change, and the
+KS statistics `ks` with their critical value `ks_critical`.
 """
 function check_move(
         move::AbstractMove, post::VLBIPosterior, θs; space = nothing,
         rng::AbstractRNG = Random.default_rng(), τ::Real = 0.1, rtol::Real = 1.0e-8,
         h::Real = 1.0e-6, logdet_atol::Real = 1.0e-5, nprior::Integer = 0, nsteps::Integer = 5,
-        ncoords::Integer = 5, ks_alpha::Real = 1.0e-3, ngeweke::Integer = 0,
-        geweke_steps::Integer = 10
+        ncoords::Integer = 5, ks_alpha::Real = 1.0e-3
     )
     d = _step_distribution(move)
     view = CoordinateView(post, space)
@@ -508,12 +497,9 @@ function check_move(
         likelihood_invariant(move) &&
             (dll = max(dll, _check_invariance(move, blocks, view, x; step, rtol)))
     end
-    if nprior > 0 || ngeweke > 0
-        changed, direction = _first_change(move, blocks, d, xs, rng, τ)
-    end
     ks, crit = Float64[], NaN
     if nprior > 0
-        idx = _spread(changed, ncoords)
+        idx = _spread(first(_first_change(move, blocks, d, xs, rng, τ)), ncoords)
         crit = _ks_critical(ks_alpha, length(idx), nprior)
         draw() = inverse(tbase, prior_sample(rng, post))
         moved = map(1:nprior) do _
@@ -535,16 +521,5 @@ function check_move(
                 "on coordinates $idx against a critical value $(round(crit; digits = 3))"
         )
     end
-    gks, gcrit, gacc = Float64[], NaN, NaN
-    if ngeweke > 0
-        ms = MoveSet(post, (move,); space, initial_scale = τ)
-        gks, gcrit, gacc = _check_geweke(
-            ms, _spread(changed, ncoords), [direction], ngeweke, geweke_steps, ks_alpha, rng
-        )
-        gacc = only(gacc)
-    end
-    return (;
-        reversal = rev, logdet = lderr, loglikelihood = dll, ks, ks_critical = crit,
-        geweke = gks, geweke_critical = gcrit, geweke_accept = gacc,
-    )
+    return (; reversal = rev, logdet = lderr, loglikelihood = dll, ks, ks_critical = crit)
 end
