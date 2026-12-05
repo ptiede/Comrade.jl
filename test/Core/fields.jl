@@ -171,6 +171,11 @@ end
         intm = InstrumentModel(gainterm(ScanSeg()))
         @test_throws "visibility-domain data product" VLBIPosterior((; A = ()); sky = (; A = skym), instrument = intm)
         @test_throws "one table of visibilities" VLBIPosterior((; A = (dvis, ObsTable(VisAmplitudes(), later(dvis, 1)))); sky = (; A = skym), instrument = intm)
+
+        uvp = VLBIFiles.load(VLBIFiles.UVData, joinpath(@__DIR__, "..", "..", "examples", "Data", "polarized_gaussian_nogains_withdterms_withfr.uvfits"))
+        rr = reset_mounts(ObsTable(Correlation(1, 1), uvp), ARRAYFILE)
+        ll = reset_mounts(ObsTable(Correlation(2, 2), uvp), ARRAYFILE)
+        @test_throws "same records, channels and polarization" VLBIPosterior(rr, ll; sky = skym)
     end
 
     @testset "polarized data: empty prior and fields without image data" begin

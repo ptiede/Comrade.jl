@@ -258,7 +258,7 @@ function _commonvis(vis)
     t = _vis(first(vis))
     all(d -> _samerecords(_vis(d), t), vis) || throw(
         ArgumentError(
-            "every data product of a posterior must come from one table of visibilities: same records and channels; " *
+            "every data product of a posterior must come from one table of visibilities: same records, channels and polarization; " *
                 "give several tables as a NamedTuple keyed by table name, such as (; Q = dvis86, A = dvis230)"
         )
     )
@@ -276,7 +276,7 @@ function _commonvis(instrumentmodel, vis, data, key = nothing)
 end
 
 function _samerecords(a::VisTable, b::VisTable)
-    table(t) = (ComradeBase.coords(domain(t)), info(t).channels.frequency, info(t).epoch, info(t).source)
+    table(t) = (t.pol, ComradeBase.coords(domain(t)), info(t).channels.frequency, info(t).epoch, info(t).source)
     return a === b || table(a) == table(b)
 end
 
