@@ -370,6 +370,14 @@ end
             r = check_move(m, post, θs; space, rng, τ, nprior = LONG_MOVE_TESTS ? 300 : 0)
             @test r.logdet < 1.0e-6
         end
+        # a sheet shifted off its branch is moved back
+        m = sheet[2]
+        b = Comrade.MoveBlocks(view, m)
+        x = Comrade.inverse(view.tbase, θs[1])
+        shifted, _ = Comrade.propose_point(m, b, x, 1.0)
+        @test Comrade.prior_change(b, shifted, x) > 10
+        back = MoveSet(post, (m,); space, rounds = 30)(shifted, view.tbase, Random.Xoshiro(12); adapt = false)
+        @test back ≈ x
     end
     @test_throws "is not a Gauss–Markov chain term with fitted hyperparameters" chain_hyper_moves(CoordinateView(post), @optic(_.instrument.gp))
     wrapped = VLBIPosterior(_moves_gm_sky(), _moves_wrapped_instrument(), _moves_gm_data())

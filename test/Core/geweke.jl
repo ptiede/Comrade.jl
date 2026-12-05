@@ -106,7 +106,9 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         view = CoordinateView(post, space)
         fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
         @test _passes(check_move(fg, post, θs; space, rng, kw...))
-        @test _passes(check_move(phase_sheet_moves(view, @optic(_.instrument.gp))[2], post, θs; space, rng, kw...))
+        # A sheet on its correct branch rarely moves, so its acceptance has no floor.
+        r = check_move(phase_sheet_moves(view, @optic(_.instrument.gp))[2], post, θs; space, rng, kw...)
+        @test all(<=(r.geweke_critical), r.geweke)
     end
 
     @testset "chain hyperparameters and MoveSet: $(Comrade._space_name(space))" for space in (nothing, sp)
