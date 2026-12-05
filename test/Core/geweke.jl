@@ -79,13 +79,12 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
             (vb, old, new, read) -> vb * Comrade.value(old) / Comrade.value(new);
             likelihood_invariant = true
         )
-        rw(traceable) = CompensatedMove("a_rw", view, @optic(_.sky.a), @optic(_.sky.b), (vb, old, new, read) -> vb; traceable)
+        rw = CompensatedMove("a_rw", view, @optic(_.sky.a), @optic(_.sky.b), (vb, old, new, read) -> vb)
         @test _passes(check_move(ab, post, θs; space, rng, τ = 0.3, kw...))
-        @test _passes(check_move(rw(false), post, θs; space, rng, kw...))
-        @test _passes(check_move(rw(true), post, θs; space, rng, kw...))
+        @test _passes(check_move(rw, post, θs; space, rng, kw...))
         @test _passes(check_move(_SheetToy(), post, θs; space, rng, kw...))
-        @test_throws "is not reversed by its reverse step" check_move(_Drift(rw(false), 0.05), post, θs; space, rng)
-        @test_throws "does not leave the posterior invariant" check_move(_Drift(rw(false), 0.05), post, θs; space, rng, rtol = Inf, kw...)
+        @test_throws "is not reversed by its reverse step" check_move(_Drift(rw, 0.05), post, θs; space, rng)
+        @test_throws "does not leave the posterior invariant" check_move(_Drift(rw, 0.05), post, θs; space, rng, rtol = Inf, kw...)
     end
 
     @testset "stacked moves: $(Comrade._space_name(space))" for space in (nothing, sp)

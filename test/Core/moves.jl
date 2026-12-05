@@ -131,7 +131,6 @@ end
     )
     @test_throws "the step distribution of move badstep is a Symbol" MoveSet(post, (_BadStep(),))
     @test_throws "the step distribution of move badstep is a Symbol" check_move(_BadStep(), post, θs)
-    @test_throws "at least one component" ComponentwiseNormalStep(0)
 end
 
 # Adds `u` to sky coordinate `ishift` and `-u/2` to the two from `bstart` on. When the three

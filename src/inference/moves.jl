@@ -2,8 +2,7 @@
 # StdNormal), the parameter view they read and write through, and checks of their
 # correctness.
 
-export CoordinateView, AbstractMove, NormalStep, SignStep, ComponentwiseNormalStep, SymmetricDiscreteStep,
-    CompensatedMove, check_move, @optic
+export CoordinateView, AbstractMove, NormalStep, SignStep, CompensatedMove, check_move, @optic
 
 """
     CoordinateView(post::VLBIPosterior, space = nothing)
@@ -131,8 +130,7 @@ _block_latent_like(::TV.ArrayTransformation{TV.Identity}, v, x) = vec(v)
 Supertype of Metropolis–Hastings moves on the latent point of a posterior. A move names the
 parameters it changes and reads ([`updates`](@ref), [`reads`](@ref)) and implements
 [`propose`](@ref) on their [`Block`](@ref)s, [`step_distribution`](@ref) and
-[`move_name`](@ref); it may implement [`likelihood_invariant`](@ref), [`step_label`](@ref),
-[`component_label`](@ref) and [`traceable`](@ref).
+[`move_name`](@ref); it may implement [`likelihood_invariant`](@ref).
 
 Proposing with the reverse step from the proposal must return to the start with the opposite
 log-determinant. [`check_move`](@ref) tests a move.
@@ -156,49 +154,19 @@ reverse step is `−s`.
 struct SignStep end
 
 """
-    ComponentwiseNormalStep(n)
-
-A vector step of `n` components, `uᵢ ~ N(0, τᵢ²)`, each with its own step scale. The reverse
-step is `−u`. Each component is accepted or rejected on its own, so the move must implement
-[`component_coords`](@ref), the components must change disjoint coordinates, and component
-`i` of the proposal must depend only on `uᵢ` and the coordinates of component `i`.
-[`propose`](@ref) returns one log-determinant per component.
-"""
-struct ComponentwiseNormalStep
-    n::Int
-    function ComponentwiseNormalStep(n)
-        n > 0 || throw(ArgumentError("a componentwise move needs at least one component, got $n"))
-        return new(n)
-    end
-end
-
-"""
-    SymmetricDiscreteStep(draw, reverse)
-
-A step drawn by `draw(rng)`. `reverse(step)` is the reverse step, which `draw` must return
-with the same probability as `step`.
-"""
-struct SymmetricDiscreteStep{D, R}
-    draw::D
-    reverse::R
-end
-
-"""
     propose(move, blocks, read, step) -> (new, logdet)
 
 The proposal of `move` with the step `step`. `blocks` and `read` are tuples of the
 [`Block`](@ref)s of [`updates`](@ref)`(move)` and [`reads`](@ref)`(move)`, in their order, at
 the current point. Returns `new`, a tuple of the new latent coordinates of each updated block
-(see [`latent`](@ref)), and `logdet = log|det ∂x′/∂x|` (one per component for a
-[`ComponentwiseNormalStep`](@ref)). A move stores any other data it needs in its fields.
+(see [`latent`](@ref)), and `logdet = log|det ∂x′/∂x|`. A move stores any other data it needs in its fields.
 """
 function propose end
 
 """
     step_distribution(move)
 
-The step distribution of `move`: a [`NormalStep`](@ref), [`SignStep`](@ref),
-[`ComponentwiseNormalStep`](@ref) or [`SymmetricDiscreteStep`](@ref).
+The step distribution of `move`: a [`NormalStep`](@ref) or [`SignStep`](@ref).
 """
 function step_distribution end
 
@@ -350,56 +318,21 @@ function propose_point(move, b::MoveBlocks, x, u)
     return x′, logdet
 end
 
-"""
-    traceable(move) -> Bool
-
-Whether [`propose`](@ref) for `move` compiles with Reactant (default `false`). On a device
-position, [`MoveSet`](@ref) runs such a proposal on the device, with a view over the device
-posterior. A traceable move has a [`NormalStep`](@ref).
-"""
-traceable(::AbstractMove) = false
-
-"""
-    component_coords(move) -> Vector{Vector{Int}}
-
-The latent coordinates each component of a [`ComponentwiseNormalStep`](@ref) move changes.
-"""
-function component_coords end
-
-"""
-    component_label(move, i)
-
-The name of component `i` of a [`ComponentwiseNormalStep`](@ref) move in its statistics
-(default `i`).
-"""
-component_label(::AbstractMove, i) = i
-
-"""
-    step_label(move, step)
-
-A key under which [`move_summary`](@ref) counts the proposals and acceptances of `step`, or
-`nothing` (default) to count only the move's totals.
-"""
-step_label(::AbstractMove, step) = nothing
-
 function _step_distribution(m::AbstractMove)
     d = step_distribution(m)
-    d isa Union{NormalStep, SignStep, ComponentwiseNormalStep, SymmetricDiscreteStep} || throw(
+    d isa Union{NormalStep, SignStep} || throw(
         ArgumentError(
             "the step distribution of move $(move_name(m)) is a $(typeof(d)), not a " *
-                "NormalStep, SignStep, ComponentwiseNormalStep or SymmetricDiscreteStep"
+                "NormalStep or SignStep"
         )
     )
     return d
 end
 
 _draw_step(::NormalStep, rng, τ) = τ * randn(rng)
-_draw_step(d::ComponentwiseNormalStep, rng, τ) = τ .* randn(rng, d.n)
-_draw_step(d::SymmetricDiscreteStep, rng, τ) = d.draw(rng)
 _draw_step(::SignStep, rng, τ) = rand(rng, (-1.0, 1.0))
 
-_reverse_step(::Union{NormalStep, SignStep, ComponentwiseNormalStep}, u) = -u
-_reverse_step(d::SymmetricDiscreteStep, step) = d.reverse(step)
+_reverse_step(::Union{NormalStep, SignStep}, u) = -u
 
 _rget(x, i) = ComradeBase.rgetindex(x, i)
 
@@ -413,7 +346,7 @@ end
 """
     CompensatedMove(name, view, shift, block, compensate; index = 1,
                     logdet = (vb, old, new, read) -> 0.0, likelihood_invariant = false,
-                    traceable = false, reads = ())
+                    reads = ())
 
 A [`NormalStep`](@ref) move that adds the step to the `index`-th latent coordinate of the
 parameter `shift`, and sets the parameter `block` to `compensate(vb, old, new, read)`. Here
@@ -424,7 +357,6 @@ parameters. `shift`, `block` and the entries of `reads` are optics, such as `@op
 
   - `logdet(vb, old, new, read)`: `log|det ∂x′/∂x|` of the whole move.
   - `likelihood_invariant`: see [`likelihood_invariant`](@ref).
-  - `traceable`: see [`traceable`](@ref).
 
 Throws if `shift` or `block` is not in `view`, if `index` is outside `shift`, or if `shift`
 and `block` share latent coordinates.
@@ -437,20 +369,19 @@ struct CompensatedMove{S, I, B, C, L, R <: Tuple} <: AbstractMove
     compensate::C
     logdet::L
     likelihood_invariant::Bool
-    traceable::Bool
     reads::R
 end
 
 function CompensatedMove(
         name::AbstractString, view::CoordinateView, shift, block, compensate;
         index::Integer = 1, logdet = (vb, old, new, read) -> 0.0, likelihood_invariant::Bool = false,
-        traceable::Bool = false, reads::Tuple = ()
+        reads::Tuple = ()
     )
     n = length(coords(view, shift))
     1 <= index <= n || throw(
         ArgumentError("index $index is outside the $n latent coordinates of $(repr(shift))")
     )
-    m = CompensatedMove(String(name), shift, Int(index), block, compensate, logdet, likelihood_invariant, traceable, reads)
+    m = CompensatedMove(String(name), shift, Int(index), block, compensate, logdet, likelihood_invariant, reads)
     MoveBlocks(view, m)
     return m
 end
@@ -458,7 +389,6 @@ end
 step_distribution(::CompensatedMove) = NormalStep()
 move_name(m::CompensatedMove) = m.name
 likelihood_invariant(m::CompensatedMove) = m.likelihood_invariant
-traceable(m::CompensatedMove) = m.traceable
 updates(m::CompensatedMove) = (m.shift, m.block)
 reads(m::CompensatedMove) = m.reads
 
@@ -481,38 +411,6 @@ function _ks_statistic(a::AbstractVector, b::AbstractVector)
         d = max(d, abs(fa - fb))
     end
     return d
-end
-
-# Throws unless the components of a componentwise move are independent at `x`: disjoint
-# coordinates, nothing changed outside them, and component `i` of `step` alone changing only
-# component `i`'s coordinates, as in the full step and with the same log-determinant.
-function _check_components(move::AbstractMove, blocks::MoveBlocks, x, step; rtol::Real = 1.0e-8)
-    name = move_name(move)
-    cs = component_coords(move)
-    length(cs) == length(step) ||
-        error("move $name has $(length(cs)) components but a step of length $(length(step))")
-    every = reduce(vcat, cs; init = Int[])
-    allunique(every) || error("the components of move $name share latent coordinates")
-    x′, ld = propose_point(move, blocks, x, step)
-    tol = rtol * (maximum(abs, x; init = 0.0) + 1)
-    outside = setdiff(eachindex(x), every)
-    maximum(abs, x′[outside] .- x[outside]; init = 0.0) <= tol ||
-        error("move $name changes latent coordinates outside its components")
-    for i in eachindex(cs)
-        u = zero(step)
-        u[i] = step[i]
-        xi, ldi = propose_point(move, blocks, x, u)
-        rest = setdiff(every, cs[i])
-        (
-            maximum(abs, xi[cs[i]] .- x′[cs[i]]; init = 0.0) <= tol &&
-                maximum(abs, xi[rest] .- x[rest]; init = 0.0) <= tol &&
-                isapprox(ldi[i], ld[i]; atol = rtol * (abs(ld[i]) + 1))
-        ) || error(
-            "component $(component_label(move, i)) of move $name depends on the other " *
-                "components' steps or changes their coordinates"
-        )
-    end
-    return nothing
 end
 
 # Up to `n` entries of `c`, evenly spaced.
@@ -549,9 +447,7 @@ at scale `τ`. Throws an error naming the first failed check:
   - reversal: the reverse step from the proposal returns to the start, with the opposite
     log-determinant;
   - log-determinant: `logdet` matches a finite-difference Jacobian (step `h`);
-  - invariance: if [`likelihood_invariant`](@ref)`(move)`, the log-likelihood is unchanged;
-  - components: for a [`ComponentwiseNormalStep`](@ref) move, the components are independent:
-    disjoint coordinates, and component `i` of the step changes only component `i`.
+  - invariance: if [`likelihood_invariant`](@ref)`(move)`, the log-likelihood is unchanged.
 
 Two optional tests compare samples with two-sample Kolmogorov–Smirnov tests at level
 `ks_alpha`, on up to `ncoords` of the coordinates the move changes:
@@ -590,8 +486,6 @@ function check_move(
         x″, ld′ = propose_point(move, blocks, x′, _reverse_step(d, step))
         e = maximum(abs, x″ .- x) / (maximum(abs, x) + 1)
         rev = max(rev, e)
-        d isa ComponentwiseNormalStep && _check_components(move, blocks, x, step; rtol)
-        ld, ld′ = sum(ld), sum(ld′)
         (e <= rtol && isapprox(ld′, -ld; atol = logdet_atol)) || error(
             "move $name is not reversed by its reverse step at step $step: |Δx| = $e, " *
                 "logdet $ld then $ld′ (should sum to 0)"
@@ -628,7 +522,7 @@ function check_move(
             for _ in 1:nsteps
                 x′, ld = propose_point(move, blocks, x, _draw_step(d, rng, τ))
                 ℓ′ = _logprior_latent(tbase, post, x′)
-                if log(rand(rng)) < ℓ′ - ℓ + sum(ld)
+                if log(rand(rng)) < ℓ′ - ℓ + ld
                     x, ℓ = x′, ℓ′
                 end
             end

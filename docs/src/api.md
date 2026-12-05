@@ -201,8 +201,6 @@ Comrade.AbstractMove
 Comrade.MoveSet
 Comrade.NormalStep
 Comrade.SignStep
-Comrade.ComponentwiseNormalStep
-Comrade.SymmetricDiscreteStep
 Comrade.CompensatedMove
 Comrade.StackedMove
 Comrade.mh_step
@@ -230,10 +228,6 @@ Comrade.propose
 Comrade.step_distribution
 Comrade.move_name
 Comrade.likelihood_invariant
-Comrade.traceable
-Comrade.step_label
-Comrade.component_coords
-Comrade.component_label
 Comrade.node
 Comrade.coords
 Comrade.value
