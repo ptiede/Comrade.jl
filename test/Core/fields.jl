@@ -195,4 +195,20 @@ end
         @test Comrade.logprior(fixed, (;)) isa Real
         @test logdensityof(fixed, (;)) ≈ Comrade.loglikelihood(fixed, (;))
     end
+
+    @testset "instrumentmodel without an instrument is the identity" begin
+        post = VLBIPosterior(dvis; sky = skym)
+        J = parent(instrumentmodel(post, prior_sample(post)))
+        @test all(j -> isnan(j) || j == 1, J)
+        @test count(==(1), J) > 0
+        fpost = VLBIPosterior((; M87 = dvis, CAL = cal); sky = (; M87 = skym, CAL = skym))
+        @test keys(instrumentmodel(fpost, prior_sample(fpost))) == (:M87, :CAL)
+
+        _, _, _, _, _, dcoh = load_data()
+        psky = SkyModel(test_skymodel_polarized, test_prior(), spatialgrid(μas2rad(150.0), μas2rad(150.0), 32, 32); metadata = (; lp = 0.1))
+        ppost = VLBIPosterior(dcoh; sky = psky)
+        Jc = parent(instrumentmodel(ppost, prior_sample(ppost)))
+        @test all(j -> any(isnan, j) || j == I, Jc)
+        @test count(==(I), Jc) > 0
+    end
 end

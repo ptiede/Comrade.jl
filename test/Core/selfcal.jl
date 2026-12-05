@@ -63,6 +63,14 @@ _wrapdiff(a, b) = abs(angle(cis(a - b)))
         end
     end
 
+    @testset "the Jones matrices include the solved phase" begin
+        θ = prior_sample(rng, post)
+        J = parent(instrumentmodel(post, θ))
+        Jp = parent(instrumentmodel(plain, _withphase(θ, selfcal_phase(post, θ))))
+        @test isequal(isnan.(J), isnan.(Jp))
+        @test J[.!isnan.(J)] ≈ Jp[.!isnan.(Jp)]
+    end
+
     @testset "φ̂ is the station phase of noise-free data, and zero at the fixed entries" begin
         θtrue = prior_sample(rng, plain)
         dsim = only(simulate_observation(rng, plain, θtrue; add_thermal_noise = false))
@@ -101,6 +109,8 @@ _wrapdiff(a, b) = abs(angle(cis(a - b)))
         φ = selfcal_phase(fpost, θ)
         @test Comrade.loglikelihood(fpost, θ) ≈ Comrade.loglikelihood(fplain, _withphase(θ, φ))
         @test keys(Comrade.instrumentmodel(fpost, θ)) == (:M87, :CAL)
+        measuredjones(J) = (j = parent(J); j[.!isnan.(j)])
+        @test all(map((a, b) -> measuredjones(a) ≈ measuredjones(b), instrumentmodel(fpost, θ), instrumentmodel(fplain, _withphase(θ, φ))))
 
         tpost = transport_to(fpost, Comrade.PT.StdNormal())
         x = randn(rng, dimension(tpost)) .* 0.3

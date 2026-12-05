@@ -130,17 +130,22 @@ end
 The Jones matrices `J_a U_a` of a posterior's instrument at the parameter values `θ`, for every
 station, time stamp and channel of its data, as an array over `(Ant, Ti, Fr)` (see
 [`forward_jones`](@ref)). A multi-field posterior gives one array per field, keyed by field name.
+A self-calibrated station phase is included, solved for the sky at `θ`; without an instrument
+model the Jones matrices are the identity.
 """
 function instrumentmodel(post::AbstractVLBIPosterior, θ)
-    return _forwardjones(instrumentmodel(post), θ, post.data)
+    modelvis() = last(idealmaps(datatype(typeof(post)), skymodel(post), θ))
+    return forwardjones(instrumentmodel(post), _instrumentvalues(θ), datatables(post.data), modelvis)
 end
 
-_forwardjones(J, θ, data::Tuple) = forward_jones(_observedmodel(J), _instrumentvalues(θ), _commonvis(data))
-_forwardjones(J::FieldInstruments, θ, data::NamedTuple) = map((j, d) -> _forwardjones(j, θ, d), J.fields, data)
-_forwardjones(J::ObservedSelfCalInstrumentModel{<:FieldInstruments}, θ, data::NamedTuple) = _forwardjones(J.model, θ, data)
+# `modelvis()` computes the model visibilities, which only a self-calibrated phase needs.
+forwardjones(J, x, t, modelvis) = forward_jones(J, x, t)
+forwardjones(J::FieldInstruments, x, t::NamedTuple, modelvis) = map((j, tf) -> forwardjones(j, x, tf, modelvis), J.fields, t)
+forwardjones(J::ObservedSelfCalInstrumentModel, x, t, modelvis) = forward_jones(J, x, modelvis(), t)
 
-_observedmodel(J::ObservedInstrumentModel) = J
-_observedmodel(J::ObservedSelfCalInstrumentModel) = J.model
+# The visibility table of the data products of each field.
+datatables(data::Tuple) = _commonvis(data)
+datatables(data::NamedTuple) = map(datatables, data)
 
 
 """
