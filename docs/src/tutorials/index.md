@@ -51,6 +51,18 @@ const advanced = [
     caption: "Fitting the Power Spectrum of an AGN",
     desc: "Fitting a power spectrum model to VLBI data of an AGN." 
   },
+  {
+    href: "advanced/MultiField", 
+    src: "../telescopes.jpg",
+    caption: "Fitting Several Fields with One Instrument",
+    desc: "Joint fit of a target and an in-beam calibrator that share the station gains." 
+  },
+  {
+    href: "advanced/MultiBand", 
+    src: "../telescopes.jpg",
+    caption: "Fitting Several Bands with One Sky Model",
+    desc: "Joint fit of 86 GHz and 230 GHz observations with a frequency-dependent sky." 
+  },
 
 ];
 

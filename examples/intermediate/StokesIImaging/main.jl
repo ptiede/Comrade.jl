@@ -129,8 +129,10 @@ skym = sky(grid; ftot = 1.1, mimg, cprior)
 # process decorrelates as `exp(-Δt/τ)`, so `τ` is the phase coherence time in hours — the
 # same units as the amplitude chain's `τ`. Starting each chain uniformly on the circle
 # (`init = UniformInit()`) absorbs the per-track phase offset, so no separate offset term
-# is needed. To remove the trivial station-phase degeneracy we pin one station's phases to
-# zero.
+# is needed. The data measure only phase differences between stations, so at each time
+# stamp `SensitiveReference` fixes the phase of one station to zero: the one with the largest
+# total data weight. A time stamp at which that station did not observe gets another
+# reference.
 
 # We set `centered = true` for the amplitude chains, which can help with mixing/
 # divergences in HMC sampling when every gain is strongly data-constrained. The wrapped
@@ -153,7 +155,7 @@ wb_phase(τ0) = GaussMarkovStationPrior(IntegSeg(); Ti = WrappedBrownian(τ = VL
 @instrument function instrument()
     return @jones begin
         lg ~ ArrayPrior(ou_amp(0.2); LM = ou_amp(0.5))
-        gp ~ ArrayPrior(wb_phase(0.5); refant = SingleReference(:AA, 0.0))
+        gp ~ ArrayPrior(wb_phase(0.5); refant = SensitiveReference(0.0))
         ## A single complex gain for each station.
         return Jones(exp(complex(lg, gp)))
     end
@@ -213,8 +215,8 @@ gphase = angle.(cis.(Comrade.stationparams(xopt.instrument.gp)))
 caltableplot(gphase) |> DisplayAs.PNG |> DisplayAs.Text
 
 # Due to the a priori calibration of the data, the gain phases are quite stable and just drift
-# over time. Note that the one outlier around 2.5 UT is when ALMA leaves the array. As a result
-# we shift the reference antenna to APEX on that scan causing the gain phases to jump.
+# over time. ALMA (AA) is the reference whenever it observed. It did not observe the scan near
+# 2.4 UT, where LMT is the reference instead, so the other stations' phases jump on that scan.
 
 
 # We can also plot the gain amplitudes

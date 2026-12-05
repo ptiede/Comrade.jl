@@ -155,5 +155,9 @@ _wrapdiff(a, b) = abs(angle(cis(a - b)))
         @test_throws "exactly one table" VLBIPosterior(ObsTable(VisAmplitudes(), t); sky = skym, instrument = selfcal_gains())
         @test_throws "exactly one table" VLBIPosterior(t, ObsTable(VisAmplitudes(), t); sky = skym, instrument = selfcal_gains())
         @test_throws "exactly one table" VLBIPosterior(ObsTable(ClosurePhases(), t); sky = skym, instrument = selfcal_gains())
+
+        scan_selfcal = InstrumentModel(Jones((x, c) -> complex(exp(x.lg)); lg = ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)))); selfcal = ScanSeg())
+        @test dimension(VLBIPosterior(t; sky = skym, instrument = scan_selfcal)) == dimension(post)
+        @test_throws "exactly one table" VLBIPosterior(ObsTable(ClosurePhases(), t); sky = skym, instrument = scan_selfcal)
     end
 end

@@ -29,6 +29,8 @@ TUTORIALS = [
     "Advanced" => [
         "tutorials/advanced/Hibi.md",
         "tutorials/advanced/FitPS.md",
+        "tutorials/advanced/MultiField.md",
+        "tutorials/advanced/MultiBand.md",
     ],
 ]
 

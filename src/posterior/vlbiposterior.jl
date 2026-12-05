@@ -315,7 +315,7 @@ end
 # A self-calibrated model is solved against the one table of each field it is fit to.
 _checkdata(::AbstractInstrumentModel, data, key = nothing) = nothing
 function _checkdata(m::InstrumentModel, data, key = nothing)
-    m.selfcal || return nothing
+    m.selfcal === false && return nothing
     vis = filter(d -> d isa VisTable{Visibilities}, collect(data))
     of = isnothing(key) ? "" : " for the $key"
     length(data) == 1 && length(vis) == 1 || throw(

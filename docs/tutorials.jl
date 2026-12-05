@@ -10,6 +10,8 @@ const TUTORIALS = [
     "intermediate/PolarizedImaging/main.jl",
     "advanced/Hibi/main.jl",
     "advanced/FitPS/main.jl",
+    "advanced/MultiField/main.jl",
+    "advanced/MultiBand/main.jl",
 ]
 
 const OUTPUT = joinpath(@__DIR__, "src", "tutorials")
