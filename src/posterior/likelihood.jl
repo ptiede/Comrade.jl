@@ -119,7 +119,8 @@ export ImgNormalData
 
 Image-domain data with a normal likelihood: `reduction(img)` of the model image `img` is
 compared with `measurement`, with standard deviation `noise`. For example,
-`ImgNormalData(fluxdensity, 0.6, 0.1)` constrains the total flux density of the image.
+`ImgNormalData(fluxdensity, 0.6, 0.1)` constrains the total flux density of the image. For a
+[`MultiSkyModel`](@ref), `img` is a `NamedTuple` of the component images.
 """
 struct ImgNormalData{F, M, N}
     reduction::F

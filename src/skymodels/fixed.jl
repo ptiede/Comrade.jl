@@ -30,22 +30,17 @@ end
 
 function ObservedSkyModel(m::FixedSkyModel, arr::VisTable)
     gfour = FourierDualDomain(m.grid, arr, m.algorithm)
-    # img = intensitymap(m.model, gfour)
+    img = intensitymap(m.model, gfour)
     vis = visibilitymap(m.model, gfour)
-    return ObservedSkyModel(m, gfour, (; m.model, vis))
+    return ObservedSkyModel(m, gfour, (; m.model, img, vis))
 end
 
 function set_prior(::FixedSkyModel, ::VisTable)
     return (;)
 end
 
-function idealmaps(::VisData, m::ObservedSkyModel{<:FixedSkyModel}, x)
-    return zero(real(eltype(m.metadata.vis))), m.metadata.vis
-end
-
-function idealmaps(::DualData, m::ObservedSkyModel{<:FixedSkyModel}, x)
-    return zero(real(eltype(m.metadata.vis))), m.metadata.vis
-end
+idealmaps(::VisData, m::ObservedSkyModel{<:FixedSkyModel}, x) = zero(real(eltype(m.metadata.vis))), m.metadata.vis
+idealmaps(::DualData, m::ObservedSkyModel{<:FixedSkyModel}, x) = m.metadata.img, m.metadata.vis
 
 
 function skymodel(m::ObservedSkyModel{<:FixedSkyModel}, x)

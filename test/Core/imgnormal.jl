@@ -166,7 +166,46 @@ using Distributions
         post = VLBIPosterior(vis, imgdata; sky = skym)
         x_prior = prior_sample(post)
         @inferred logdensityof(post, x_prior)
+    end
 
+    @testset "the image is the whole sky model" begin
+        g = spatialgrid(μas2rad(150.0), μas2rad(150.0), 32, 32)
+        fd = ImgNormalData(fluxdensity, 1.0, 0.1)
+        gauss(θ) = θ.fg * stretched(Gaussian(), μas2rad(20.0), μas2rad(20.0))
+        cimg(θ, grid) = ContinuousImage(
+            (1 - θ.fg) .* to_simplex(CenteredLR(), θ.σimg .* θ.c.params), grid, BSplinePulse{3}()
+        )
+        skies = (
+            image_first = (θ, grid, _) -> cimg(θ, grid) + gauss(θ),
+            image_last = (θ, grid, _) -> gauss(θ) + cimg(θ, grid),
+            two_images = (θ, grid, _) -> cimg(θ, grid) + cimg(θ, grid),
+        )
+        for (name, f) in pairs(skies)
+            post = VLBIPosterior(vis, fd; sky = SkyModel(f, testimg_add_prior(g), g))
+            x = prior_sample(post)
+            img, _ = Comrade.forward_model(post, x)
+            # The first image contributes its pixels; the other term is evaluated on the grid.
+            other = name === :two_images ? cimg(x.sky, g) : gauss(x.sky)
+            expected = (1 - x.sky.fg) + fluxdensity(intensitymap(other, g))
+            @test fluxdensity(img) ≈ expected
+            @test isfinite(logdensityof(post, x))
+        end
 
+        m = stretched(Gaussian(), μas2rad(20.0), μas2rad(20.0))
+        post = VLBIPosterior(vis, fd; sky = FixedSkyModel(m, g))
+        x = prior_sample(post)
+        img, _ = Comrade.forward_model(post, x)
+        @test parent(img) ≈ parent(intensitymap(m, g))
+        @test isfinite(logdensityof(post, x))
+
+        # The components of a MultiSkyModel keep their own grids, so the reduction gets each image.
+        fdm = ImgNormalData(imgs -> fluxdensity(imgs.core) + fluxdensity(imgs.far), 1.0, 0.1)
+        sky = MultiSkyModel((core = SkyModel(testimg, testimg_prior(g), g), far = FixedSkyModel(m, g)))
+        post = VLBIPosterior(vis, fdm; sky)
+        x = prior_sample(post)
+        imgs, _ = Comrade.forward_model(post, x)
+        @test keys(imgs) == (:core, :far)
+        @test fluxdensity(imgs.far) ≈ fluxdensity(intensitymap(m, g))
+        @test isfinite(logdensityof(post, x))
     end
 end

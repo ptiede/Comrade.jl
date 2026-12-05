@@ -78,15 +78,24 @@ end
 
 
 function forward_dualmap(skym::VLBISkyModels.AddModel{<:ContinuousImage}, grid::VLBISkyModels.AbstractFourierDualDomain)
-    VLBISkyModels.checkgrid(axisdims(skym.m1), ComradeBase.imgdomain(grid))
-    img = VLBISkyModels.make_map(skym.m1)
-    img2 = intensitymap(skym.m2, grid)
-    img2 .+= img #copy into this one because img will alias otherwise
-    return img, visibilitymap(skym, grid)
+    return imageplus(skym.m1, skym.m2, grid), visibilitymap(skym, grid)
+end
+function forward_dualmap(skym::VLBISkyModels.AddModel{<:Any, <:ContinuousImage}, grid::VLBISkyModels.AbstractFourierDualDomain)
+    return imageplus(skym.m2, skym.m1, grid), visibilitymap(skym, grid)
+end
+function forward_dualmap(
+        skym::VLBISkyModels.AddModel{<:ContinuousImage, <:ContinuousImage}, grid::VLBISkyModels.AbstractFourierDualDomain
+    )
+    return imageplus(skym.m1, skym.m2, grid), visibilitymap(skym, grid)
 end
 
-forward_dualmap(m::VLBISkyModels.AddModel{M1, <:ContinuousImage}, grid::VLBISkyModels.AbstractFourierDualDomain) where {M1} =
-    forward_dualmap(swap(m), grid)
+# The pixels of `cimg` plus the model `m` evaluated on the image grid.
+function imageplus(cimg::ContinuousImage, m, grid)
+    VLBISkyModels.checkgrid(axisdims(cimg), ComradeBase.imgdomain(grid))
+    img = intensitymap(m, grid)
+    img .+= VLBISkyModels.make_map(cimg)
+    return img
+end
 
 
 function skymodel(m::AbstractSkyModel, x)

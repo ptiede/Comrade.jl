@@ -10,6 +10,10 @@ where the is a core component and a very far away component.
 # Arguments
  - `skymodels` : A named tuple of sky models, where each model is a [`SkyModel`](@ref).
 
+The components keep their own grids, so image-domain data ([`ImgNormalData`](@ref)) reduce a
+`NamedTuple` of the component images with the same keys, e.g.
+`ImgNormalData(imgs -> fluxdensity(imgs.core), 1.0, 0.1)`.
+
 # Example
 ```julia
 julia> s1 = SkyModel(...)
@@ -55,7 +59,7 @@ function _multi_idealmaps(d::ComradeDataType, m::MultiSkyModel{N}, x) where {N}
     # The components share one visibility domain, so their values add without comparing dims.
     viss = map(last, maps)
     vis = IntensityMap(reduce(+, map(baseimage, viss)), axisdims(first(viss)))
-    return map(first, maps), vis
+    return NamedTuple{N}(map(first, maps)), vis
 end
 
 function domain(m::MultiSkyModel)
