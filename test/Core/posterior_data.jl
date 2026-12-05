@@ -8,7 +8,7 @@
         gp = ArrayPrior(IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 1.0)), refant = SensitiveReference(0.0)),
     )
     intm = InstrumentModel(G)
-    fd = ImgNormalData(Comrade.flux, 1.0, 0.1)
+    fd = ImgNormalData(Comrade.fluxdensity, 1.0, 0.1)
 
     @test Comrade.datadomain(vis) === Comrade.VisDomain()
     @test Comrade.datadomain(cphase) === Comrade.VisDomain()

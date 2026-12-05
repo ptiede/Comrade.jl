@@ -29,7 +29,7 @@ close(pkg_io) #hide
 # ```math
 # F_{ij} = F_0 \frac{\mu(x_i,y_j) \exp(σ r_{ij})}{\sum_{ij} \mu(x_i,y_j) \exp(σ r_{ij})}
 # ```
-# where $F_0$ is the total flux of the image, $μ(x_i,y_j)$ is a mean image and $r_{ij}$ is a
+# where $F_0$ is the total flux density of the image, $μ(x_i,y_j)$ is a mean image and $r_{ij}$ is a
 # is the multiplicative fluctuations about this mean image.
 
 # However, before we continue let's load the packages and tutorials we will need.

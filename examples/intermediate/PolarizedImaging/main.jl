@@ -166,7 +166,7 @@ using VLBIImagePriors
     pmap = VLBISkyModels.PolExp2Map!(δs..., axisdims(mimg))
 
     ## We now add a mean image. Namely, we assume that `pmap` are multiplicative fluctuations
-    ## about some mean image `mimg`. We also compute the total flux of the Stokes I image
+    ## about some mean image `mimg`. We also compute the total flux density of the Stokes I image
     ## for normalization purposes below.
     bpmap = baseimage(pmap)
     bmimg = baseimage(mimg)
@@ -184,7 +184,7 @@ using VLBIImagePriors
         ft += bpmapI[i]
     end
 
-    ## Renormlize to get the correct total flux.
+    ## Renormlize to get the correct total flux density.
     @inbounds for i in eachindex(bpmap)
         bpmap[i] *= ftot / ft
     end
@@ -206,7 +206,7 @@ grid = spatialgrid(fovx, fovy, nx, ny)
 fwhmfac = 2 * sqrt(2 * log(2))
 mpr = modify(Gaussian(), Stretch(μas2rad(50.0) ./ fwhmfac))
 mimg_raw = intensitymap(mpr, grid)
-mimg = mimg_raw ./ Comrade.flux(mimg_raw)
+mimg = mimg_raw ./ Comrade.fluxdensity(mimg_raw)
 
 
 # We use again use a GMRF prior similar to the [Imaging a Black Hole using only Closure Quantities](@ref) tutorial
@@ -217,7 +217,7 @@ mimg = mimg_raw ./ Comrade.flux(mimg_raw)
 # given by a uniform prior on the sphere.
 cprior = corr_image_prior(grid, dvis; order = 2)
 
-# The total flux is fixed to 0.6 since it is degenerate with an overall shift in the gain
+# The total flux density is fixed to 0.6 since it is degenerate with an overall shift in the gain
 # amplitudes.
 skym = sky(grid; mimg, ftot = 0.6, cprior)
 

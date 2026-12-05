@@ -109,7 +109,7 @@ end
 
     @testset "sources with several tables" begin
         intm = InstrumentModel(gainterm(ScanSeg()))
-        fluxdata = ImgNormalData(Comrade.flux, 1.0, 0.1)
+        fluxdata = ImgNormalData(Comrade.fluxdensity, 1.0, 0.1)
         late = later(dvis, 1)
         post = VLBIPosterior((; M87 = (; A = (dvis, fluxdata), B = late), CAL = cal); sky = (; M87 = skym, CAL = skym), instrument = intm)
         flat = VLBIPosterior((; MA = (dvis, fluxdata), MB = late, CAL = cal); sky = (; MA = skym, MB = skym, CAL = skym), instrument = intm)

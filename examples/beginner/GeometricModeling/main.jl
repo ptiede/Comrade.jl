@@ -45,7 +45,7 @@ uvd = VLBIFiles.load(
 # scans from gaps in the data when the file does not list them.
 dvis = average(ObsTable(IPol(), uvd), ByScan())
 # We also flag the short baselines, which removes the trivial 0-baseline triangles (we don't
-# care about large-scale flux), and inflate the noise by 2% in quadrature to account for
+# care about large-scale flux density), and inflate the noise by 2% in quadrature to account for
 # residual systematics. The closures are then formed from these visibilities.
 dvis = flag(dvis, uvdist(dvis) .< 0.1e9)
 dvis = add_fractional_noise(dvis, 0.02)
@@ -61,7 +61,7 @@ dcphase = ObsTable(ClosurePhases(), dvis)
 # For the image model, we will use a modified `MRing`, a
 # infinitely thin delta ring with an azimuthal structure given by a Fourier expansion.
 # To give the MRing some width, we will convolve the ring with a Gaussian and add an
-# additional gaussian to the image to model any non-ring flux.
+# additional gaussian to the image to model any non-ring flux density.
 # Comrade expects that any model function must accept a named tuple and returns  must always
 # return an object that implements the [VLBISkyModels Interface](https://ehtjulia.github.io/VLBISkyModels.jl/stable/interface/)
 #-

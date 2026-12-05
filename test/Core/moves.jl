@@ -4,7 +4,7 @@ import Distributions as Dists
 using Distributions: Exponential
 using VLBIFiles
 
-# Toy skies: the flux depends on `a * b` (and `a * c`) only, and the shift on `φ` only through
+# Toy skies: the flux density depends on `a * b` (and `a * c`) only, and the shift on `φ` only through
 # `cos φ`, `sin φ`.
 function _moves_toy_sky(θ, _, _)
     g = stretched(Gaussian(), μas2rad(20.0), μas2rad(20.0))

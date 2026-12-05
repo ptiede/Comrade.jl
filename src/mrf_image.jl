@@ -49,7 +49,7 @@ EnzymeRules.inactive(::typeof(_checknorm), args...) = nothing
     UnitFluxMap(f)
 
 A transformation that broadcasts a function `f` over an array, and the normalizes the resulting array
-to have unit flux. This is used with the function [`apply_fluctuations`](@ref) while 
+to have unit flux density. This is used with the function [`apply_fluctuations`](@ref) while 
 imaging.
 """
 struct UnitFluxMap{F}
@@ -61,7 +61,7 @@ end
     apply_fluctuations!(t::UnitFluxMap{F}, out::IntensityMap, mimg::IntensityMap, δ::AbstractArray)
 
 Apply multiplicative fluctuations to an image `mimg` with fluctuations `δ` using the transformation `t`,
-by broadcasting the function `F` over the array `δ` and then normalizing the resulting array to have unit flux.
+by broadcasting the function `F` over the array `δ` and then normalizing the resulting array to have unit flux density.
 The result is written to `out`, which is returned.
 
 """

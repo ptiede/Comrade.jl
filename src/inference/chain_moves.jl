@@ -118,9 +118,9 @@ end
 """
     flux_gain_move(view::CoordinateView; flux, gains, power = 2)
 
-A [`CompensatedMove`](@ref) that trades the scalar flux at path `flux` against the gain
+A [`CompensatedMove`](@ref) that trades the scalar flux density at path `flux` against the gain
 log-amplitudes at path `gains` (a Gauss–Markov chain or per-station constants). A step changes
-the flux from `F` to `F′` and subtracts `log(F′/F) / power` from every gain. The likelihood is
+the flux density from `F` to `F′` and subtracts `log(F′/F) / power` from every gain. The likelihood is
 unchanged when each visibility depends on these only through `F · exp(power · g)`, e.g.
 `power = 2` when both stations of a baseline share the log-amplitude `g`. The
 log-determinant is 0, which holds when the gain shift is a constant in latent space: a

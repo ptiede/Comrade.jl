@@ -66,7 +66,7 @@ using Distributions
     pimg = parent(rast)
     @. pimg = (ftot * (1 - fg)) * pimg
     m = ContinuousImage(rast, BSplinePulse{3}())
-    ## Add a large-scale gaussian to deal with the over-resolved mas flux
+    ## Add a large-scale gaussian to deal with the over-resolved mas flux density
     g = modify(Gaussian(), Stretch(μas2rad(500.0), μas2rad(500.0)), Renormalize(ftot * fg))
     x, y = centroid(m)
     return shifted(m, -x, -y) + g
@@ -75,7 +75,7 @@ end
 
 # Now, let's set up our image model. The EHT's nominal resolution is 20-25 μas. Additionally,
 # the EHT is not very sensitive to a larger field of view. Typically 60-80 μas is enough to
-# describe the compact flux of M87. Given this, we only need to use a small number of pixels
+# describe the compact flux density of M87. Given this, we only need to use a small number of pixels
 # to describe our image.
 npix = 64
 fovx = μas2rad(200.0)
@@ -92,7 +92,7 @@ grid = spatialgrid(fovx, fovy, npix, npix)
 fwhmfac = 2 * sqrt(2 * log(2))
 mpr = modify(Gaussian(), Stretch(μas2rad(50.0) ./ fwhmfac))
 mimg_raw = intensitymap(mpr, grid)
-mimg = mimg_raw ./ Comrade.flux(mimg_raw)
+mimg = mimg_raw ./ Comrade.fluxdensity(mimg_raw)
 
 
 # To make the Gaussian Markov random field efficient we first precompute a bunch of quantities
@@ -104,8 +104,8 @@ mimg = mimg_raw ./ Comrade.flux(mimg_raw)
 cprior = corr_image_prior(grid, dvis)
 
 
-# Now we can construct our sky model. We fix the total flux to the observed value 1.1
-# because total flux is degenerate with a global shift in the gain amplitudes.
+# Now we can construct our sky model. We fix the total flux density to the observed value 1.1
+# because total flux density is degenerate with a global shift in the gain amplitudes.
 skym = sky(grid; ftot = 1.1, mimg, cprior)
 
 # Unlike other imaging examples

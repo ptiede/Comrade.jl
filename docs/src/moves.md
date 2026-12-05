@@ -7,7 +7,7 @@ CurrentModule = Comrade
 A move is a Metropolis–Hastings transition on the latent point of a posterior. A correct
 move leaves the posterior invariant, so it can be interleaved with the transitions of any
 MCMC sampler that also leaves the posterior invariant. Moves target directions that
-gradient samplers explore slowly, for example a degeneracy between the total flux and the
+gradient samplers explore slowly, for example a degeneracy between the total flux density and the
 gain amplitudes, the 2π ambiguity of a gain phase, or the hyperparameters of a gain chain
 against the chain values.
 
@@ -48,7 +48,7 @@ Parameters are addressed by their path, a tuple of field names such as `(:sky, :
 `(:instrument, :lg)`. A [`CoordinateView`](@ref) maps paths to latent coordinates in a
 chosen space. Comrade provides these moves:
 
-  - [`flux_gain_move`](@ref): trades a scalar flux parameter against the gain
+  - [`flux_gain_move`](@ref): trades a scalar flux density parameter against the gain
     log-amplitudes, keeping `F · exp(power · g)` fixed;
   - [`PhaseSheetMove`](@ref): adds `±2π` to one station's path of a real-line Gauss–Markov
     phase chain, from a free point up to the next point the model fixes;

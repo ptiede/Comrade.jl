@@ -11,10 +11,10 @@ using Distributions
     # Create a base posterior to sample from
     base_post = VLBIPosterior(vis; sky = skym)
 
-    # Test with a simple reduction function (total flux)
+    # Test with a simple reduction function (total flux density)
     @testset "Total Flux Measurement" begin
-        # Create reduction function for total flux
-        reduction = Comrade.flux
+        # Create reduction function for total flux density
+        reduction = Comrade.fluxdensity
 
         # Get a sample image to create mock measurement
         x0 = prior_sample(base_post)
@@ -22,7 +22,7 @@ using Distributions
         img0 = intensitymap(m0, g)
 
         # Create mock measurement with noise
-        true_flux = Comrade.flux(img0)
+        true_flux = Comrade.fluxdensity(img0)
         measurement = [true_flux]
         noise = [0.1]
 
@@ -45,9 +45,9 @@ using Distributions
         @test lp isa Real
         @test isfinite(lp)
 
-        # Test that likelihood is higher when image flux matches measurement
-        # Create image with exact flux
-        img_exact = img0 .* (measurement[1] / Comrade.flux(img0))
+        # Test that likelihood is higher when image flux density matches measurement
+        # Create image with exact flux density
+        img_exact = img0 .* (measurement[1] / Comrade.fluxdensity(img0))
         lp_exact = logdensityof(ℓ, img_exact)
 
         # The exact match should have higher likelihood
@@ -94,7 +94,7 @@ using Distributions
     @testset "Multiple Measurements" begin
         # Create reduction function that returns multiple quantities
         reduction = img -> begin
-            f = Comrade.flux(img)
+            f = Comrade.fluxdensity(img)
             cx, cy = centroid(img)
             return [f, cx, cy]
         end
@@ -105,7 +105,7 @@ using Distributions
         img0 = intensitymap(m0, g)
 
         # Create mock measurements
-        f0 = Comrade.flux(img0)
+        f0 = Comrade.fluxdensity(img0)
         cx0, cy0 = centroid(img0)
         measurement = [f0, cx0, cy0]
         noise = [0.1, μas2rad(5.0), μas2rad(5.0)]
@@ -132,7 +132,7 @@ using Distributions
 
     @testset "Combining ImgNormalData with VLBI data" begin
         # Create image measurement data
-        reduction = Comrade.flux
+        reduction = Comrade.fluxdensity
         measurement = [1.0]
         noise = [0.1]
         imgdata = ImgNormalData(reduction, measurement, noise)

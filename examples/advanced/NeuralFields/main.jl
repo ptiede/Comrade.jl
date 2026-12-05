@@ -170,7 +170,7 @@ skymeta = (; mimg = imgpr ./ sum(imgpr), nnmodel, ff, st);
 using Distributions
 # The only other hyperparameters we need to set priors for are the marginal standard deviation
 # and the high-frequency tapering parameter. For these we will use an Exponential prior with shape 1.0
-# for the standard deviation and a Uniform(0, 1) prior for constant background flux ratio.
+# for the standard deviation and a Uniform(0, 1) prior for constant background flux density ratio.
 prior = (;
     nn = nnprior,
     fb = VLBIUniform(0.0, 1.0),

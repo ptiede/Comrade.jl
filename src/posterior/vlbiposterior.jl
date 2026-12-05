@@ -57,7 +57,7 @@ G = Jones((x, c) -> exp(complex(x.lg, x.pg));
           )
 intmodel = InstrumentModel(G)
 
-post = VLBIPosterior(t, ImgNormalData(flux, 0.6, 0.1); sky = skym, instrument = intmodel)
+post = VLBIPosterior(t, ImgNormalData(fluxdensity, 0.6, 0.1); sky = skym, instrument = intmodel)
 ```
 
 # Several fields
@@ -86,7 +86,7 @@ should not specify the gain phase itself. For multifrequency problems a residual
 be added to tie the phases across frequency, as in frequency phase transfer (FPT), if desired.
 
 ```julia
-post = VLBIPosterior((; SgrA = (dvis_sgra, ImgNormalData(flux, 2.4, 0.1)), J1924 = dvis_cal);
+post = VLBIPosterior((; SgrA = (dvis_sgra, ImgNormalData(fluxdensity, 2.4, 0.1)), J1924 = dvis_cal);
                      sky = (; SgrA = sky_sgra, J1924 = sky_cal), instrument = InstrumentModel(G * D))
 ```
 

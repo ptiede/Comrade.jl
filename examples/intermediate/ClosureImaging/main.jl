@@ -77,7 +77,7 @@ using VLBIImagePriors, Distributions
     ## Apply the GMRF fluctuations to the image
     rast = apply_fluctuations(CenteredLR(), mimg, σimg .* c.params)
     m = ContinuousImage(((1 - fg)) .* rast, BSplinePulse{3}())
-    ## Add a large-scale gaussian to deal with the over-resolved mas flux
+    ## Add a large-scale gaussian to deal with the over-resolved mas flux density
     g = modify(Gaussian(), Stretch(μas2rad(250.0), μas2rad(250.0)), Renormalize(fg))
     return m + g
 end
@@ -89,8 +89,8 @@ end
 # Other tutorials will consider a vast array of different image priors, from Gaussian processes like Matern kernels to
 # neural fields. In this tutorial we will a very simple Gaussian Markov random field (GMRF) prior, which is a type of
 # Gaussian process that is very fast to sample from and evaluate. Note that our prior actually lives in the log-ratio space.
-# We do this to 1 ensure positivity of the image and 2 ensure that the total flux is fixed to some value. This ensures that
-# we have more directly control over a classic VLBI degeneracy the total flux of the image, which actually is not constrained
+# We do this to 1 ensure positivity of the image and 2 ensure that the total flux density is fixed to some value. This ensures that
+# we have more directly control over a classic VLBI degeneracy the total flux density of the image, which actually is not constrained
 # by closures.
 
 
@@ -119,7 +119,7 @@ cprior = corr_image_prior(grid, dlcamp)
 fwhmfac = 2 * sqrt(2 * log(2))
 mpr = modify(Gaussian(), Stretch(μas2rad(50.0) ./ fwhmfac))
 imgpr = intensitymap(mpr, grid)
-mimg = imgpr ./ Comrade.flux(imgpr);
+mimg = imgpr ./ Comrade.fluxdensity(imgpr);
 
 
 # Given these two ingredients we can now construct our sky model.

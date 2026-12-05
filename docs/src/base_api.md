@@ -17,7 +17,7 @@ Pages = ["base_api.md"]
 ## Model API
 
 ```@docs
-ComradeBase.flux
+ComradeBase.fluxdensity
 ComradeBase.visibility
 ComradeBase.visibilitymap
 ComradeBase.visibilitymap!

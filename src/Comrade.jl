@@ -56,7 +56,7 @@ using ComradeBase: AbstractRectiGrid, AbstractDomain, AbstractModel
 export rad2μas, μas2rad
 
 
-import ComradeBase: flux, radialextent, intensitymap, intensitymap!,
+import ComradeBase: fluxdensity, radialextent, intensitymap, intensitymap!,
     intensitymap_analytic, intensitymap_analytic!,
     intensitymap_numeric, intensitymap_numeric!,
     visibilitymap, visibilitymap!,
