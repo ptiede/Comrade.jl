@@ -115,11 +115,65 @@ function resolve_disk_transport(post, outdir, restart, transport_method)
     return maybe_transport(post, transport_method)
 end
 
+# A chain on disk: `nsamples` draws in `nfiles` scan files of `stride` draws each, except the
+# last, which may hold fewer.
 struct DiskOutput
     filename::String
     nfiles::Int
     stride::Int
     nsamples::Int
+end
+
+scanfile(out::DiskOutput, k) = joinpath(abspath(out.filename), "samples", "output_scan_$(lpad(k, 5, '0')).jls")
+
+# Append `chain` and its `stats` to the chain `out`, filling its last scan file to `stride`
+# draws before starting another, and return the extended chain. The caller writes the index.
+# A file is extended with only the draws `out` counts, so draws written after the index was
+# last saved are replaced.
+function appenddraws(out::DiskOutput, chain, stats)
+    mkpath(dirname(scanfile(out, 1)))
+    nfiles, n, k = out.nfiles, out.nsamples, firstindex(chain)
+    while k <= lastindex(chain)
+        held = n - (nfiles - 1) * out.stride
+        if nfiles == 0 || held == out.stride
+            nfiles += 1
+            held = 0
+            old = nothing
+        else
+            old = deserialize(scanfile(out, nfiles))
+        end
+        js = k:min(lastindex(chain), k + out.stride - held - 1)
+        samples, st = chain[js], stats[js]
+        if !isnothing(old)
+            samples = vcat(old.samples[1:held], samples)
+            st = vcat(old.stats[1:held], st)
+        end
+        serialize(scanfile(out, nfiles), (; samples, stats = st))
+        n += length(js)
+        k = last(js) + 1
+    end
+    return DiskOutput(out.filename, nfiles, out.stride, n)
+end
+
+writeindex(out::DiskOutput) = serialize(joinpath(out.filename, "parameters.jls"), (; params = out))
+
+# The scan files in `dir`'s `samples` directory.
+function scanfiles(dir::String)
+    sampdir = joinpath(dir, "samples")
+    isdir(sampdir) || return String[]
+    return filter(f -> startswith(f, "output_scan_") && endswith(f, ".jls"), readdir(sampdir))
+end
+
+# Remove, with a warning, any chain stored in `dir`, so that a fresh run does not mix its
+# draws with an earlier run's.
+function clearchain(dir::String)
+    scans = scanfiles(dir)
+    stale = filter(isfile, joinpath.(dir, ["parameters.jls", "metadata.jls"]))
+    isempty(scans) && isempty(stale) && return nothing
+    @warn "\"$dir\" already contains a sampled chain ($(length(scans)) scan file(s)); removing it to start fresh. Pass `restart = true` to continue an interrupted run instead."
+    foreach(f -> rm(joinpath(dir, "samples", f)), scans)
+    foreach(rm, stale)
+    return nothing
 end
 
 """
@@ -146,7 +200,7 @@ i.e. the path specified in [`DiskStore`](@ref).
 function load_samples(out::DiskOutput, indices = Base.Colon(); table = :both)
     table in (:samples, :stats, :both) ||
         throw(ArgumentError("table must be :samples, :stats or :both, got $(repr(table))"))
-    files = readdir(joinpath(abspath(out.filename), "samples"); join = true)
+    files = [scanfile(out, k) for k in 1:out.nfiles]
     pieces = map(_file_draws(files, indices, out)) do (file, js)
         s = deserialize(file)
         return (; samples = s.samples[js], stats = s.stats[js])
@@ -154,11 +208,14 @@ function load_samples(out::DiskOutput, indices = Base.Colon(); table = :both)
     stats = StructArray(reduce(vcat, [p.stats for p in pieces]))
     table === :stats && return stats
     chain = reduce(vcat, [p.samples for p in pieces])
-    return PosteriorSamples(chain, table === :both ? stats : nothing; metadata = Dict(:sampler => :AHMC))
+    mf = joinpath(abspath(out.filename), "metadata.jls")
+    metadata = isfile(mf) ? deserialize(mf) : Dict{Symbol, Any}()
+    return PosteriorSamples(chain, table === :both ? stats : nothing; metadata)
 end
 
 # Each sample file to read, in order, with the draws to keep from it.
-_file_draws(files, ::Base.Colon, out) = [f => Base.Colon() for f in files]
+_file_draws(files, ::Base.Colon, out) = [f => (1:_filedraws(out, k)) for (k, f) in enumerate(files)]
+_filedraws(out::DiskOutput, k) = k < out.nfiles ? out.stride : out.nsamples - (out.nfiles - 1) * out.stride
 function _file_draws(files, indices, out)
     inds = (1:out.nsamples)[indices]
     inds isa AbstractVector || throw(ArgumentError("indices must select a collection of samples, got $(typeof(indices))"))

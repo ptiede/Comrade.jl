@@ -1,7 +1,6 @@
 using AbstractMCMC
 using Serialization
 using Random
-using Printf
 using Reactant: ProbProg
 
 # ===========================================================================
@@ -34,40 +33,17 @@ function _close_sink(sink::_MemorySink, ::MemoryStore, metadata)
 end
 
 # --- DiskStore: write Comrade's `sample_to_disk` layout, return a DiskOutput ---
-# On append (resume), `iter`/`nsamples_done` start from the existing chain so new
-# chunks are numbered *after* the ones already on disk (matching AHMC's restart).
+# On append (resume), `iter`/`nsamples_done` start from the indexed chain, and new draws
+# continue it (see `Comrade.appenddraws`).
 mutable struct _DiskSink
     outdir::String
-    outbase::String
     stride::Int
     iter::Int
     nsamples_done::Int
 end
 
-# Scan files of a chain stored in `dir` in Comrade's on-disk layout (empty if none).
-function _scan_files(dir::String)
-    sampdir = joinpath(dir, "samples")
-    isdir(sampdir) || return String[]
-    return filter(f -> startswith(f, "output_scan_") && endswith(f, ".jls"), readdir(sampdir))
-end
-
-# Remove, with a warning, any chain stored in `dir`. Stale scan files must not survive a
-# fresh open: until the first chunk rewrites the index, `load_samples(dir)` would mix them
-# into the new chain.
-function _clear_stale_chain(dir::String)
-    scans = _scan_files(dir)
-    pf = joinpath(dir, "parameters.jls")
-    haveidx = isfile(pf)
-    isempty(scans) && !haveidx && return nothing
-    @warn "\"$dir\" already contains a sampled chain ($(length(scans)) scan file(s)$(haveidx ? " and an index" : "")); removing it to start fresh. Pass `restart = true` to continue an interrupted run instead."
-    foreach(f -> rm(joinpath(dir, "samples", f)), scans)
-    haveidx && rm(pf)
-    return nothing
-end
-
 # Open Comrade's on-disk sample layout in `dir`, for the main chain and the warmup log. On
-# append, new chunks are numbered after the indexed ones; otherwise any chain in `dir` is
-# removed.
+# append, new draws continue the indexed chain; otherwise any chain in `dir` is removed.
 function _open_disk_layout(dir::String, stride::Int; append::Bool = false)
     sampdir = joinpath(dir, "samples")
     mkpath(sampdir)
@@ -77,32 +53,26 @@ function _open_disk_layout(dir::String, stride::Int; append::Bool = false)
         prev = deserialize(pf).params
         iter0, nsamples0 = prev.nfiles, prev.nsamples
     elseif !append
-        _clear_stale_chain(dir)
+        Comrade.clearchain(dir)
     end
-    return _DiskSink(dir, joinpath(sampdir, "output_scan_"), stride, iter0, nsamples0)
+    return _DiskSink(dir, stride, iter0, nsamples0)
 end
 
 _open_sink(store::DiskStore, _tpost, _nsamples, _nscans, stride; append::Bool = false) =
     _open_disk_layout(store.name, store.stride; append)
 
-# Serialize one chunk of constrained draws and their column-oriented stats as the next scan
-# file. The index is written separately so callers control the write order.
+_diskoutput(sink::_DiskSink) = Comrade.DiskOutput(abspath(sink.outdir), sink.iter, sink.stride, sink.nsamples_done)
+
+# Append one chunk of constrained draws and their column-oriented stats to the chain's scan
+# files. The index is written separately so callers control the write order.
 function _write_scan_file!(sink::_DiskSink, chain, stats)
-    sink.iter += 1
-    sink.nsamples_done += length(chain)
     ps = PosteriorSamples(chain, stats)
-    serialize(
-        sink.outbase * Printf.@sprintf("%05d.jls", sink.iter),
-        (samples = Comrade.postsamples(ps), stats = Comrade.samplerstats(ps))
-    )
+    out = Comrade.appenddraws(_diskoutput(sink), Comrade.postsamples(ps), Comrade.samplerstats(ps))
+    sink.iter, sink.nsamples_done = out.nfiles, out.nsamples
     return nothing
 end
 
-function _write_index!(sink::_DiskSink)
-    out = Comrade.DiskOutput(abspath(sink.outdir), sink.iter, sink.stride, sink.nsamples_done)
-    serialize(joinpath(sink.outdir, "parameters.jls"), (; params = out))
-    return nothing
-end
+_write_index!(sink::_DiskSink) = Comrade.writeindex(_diskoutput(sink))
 
 function _write_sink!(sink::_DiskSink, ::DiskStore, chain, stats, state)
     _write_scan_file!(sink, chain, stats)
@@ -116,8 +86,8 @@ function _write_sink!(sink::_DiskSink, ::DiskStore, chain, stats, state)
     return nothing
 end
 function _close_sink(sink::_DiskSink, store::DiskStore, metadata)
-    out = Comrade.DiskOutput(abspath(store.name), sink.iter, sink.stride, sink.nsamples_done)
-    serialize(joinpath(store.name, "parameters.jls"), (; params = out))
+    out = _diskoutput(sink)
+    Comrade.writeindex(out)
     # Persist the same metadata the MemoryStore path attaches to PosteriorSamples
     # (sampler tag, warmup_history, final_state, user metadata). Reload via load_samples.
     serialize(joinpath(store.name, "metadata.jls"), metadata)
@@ -834,9 +804,12 @@ function AbstractMCMC.sample(
         isfile(state_ckpt) ||
             throw(ArgumentError("cannot restart: no state checkpoint at $state_ckpt"))
     elseif saveto isa DiskStore
-        # Clear before compiling warmup so the warning appears without delay.
-        _clear_stale_chain(saveto.name)
-        _clear_stale_chain(warmup_draws_dir)
+        # Clear before compiling warmup so the warning appears without delay. A stale
+        # checkpoint would let a later `restart = true` resume the earlier chain.
+        Comrade.clearchain(saveto.name)
+        Comrade.clearchain(warmup_draws_dir)
+        rm(state_ckpt; force = true)
+        rm(progress_ckpt; force = true)
     end
 
     if !restart

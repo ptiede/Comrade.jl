@@ -67,6 +67,22 @@ using Enzyme
     @test length(load_samples(out_noinit)) == 200
     rm(noinit_dir, recursive = true)
 
+    # A run whose length is not a multiple of the stride, and its extension by a restart.
+    odd_dir = joinpath(@__DIR__, "TestOdd")
+    out = sample(post, s1, 150; n_adapts = 50, saveto = DiskStore(name = odd_dir, stride = 100), initial_params = x0)
+    @test out.nsamples == 150
+    @test length(load_samples(out)) == 150
+    out = sample(post, s1, 260; n_adapts = 50, saveto = DiskStore(name = odd_dir, stride = 100), initial_params = x0, restart = true)
+    c = load_samples(out)
+    @test (length(c), out.nfiles) == (260, 3)
+    @test c[140:160] == load_samples(out, 140:160)
+    @test c[260:260] == load_samples(out, 260:260)
+    @test Comrade.samplerinfo(c)[:sampler] === :AHMC
+    # A fresh run in the same directory replaces the chain.
+    sample(post, s1, 120; n_adapts = 50, saveto = DiskStore(name = odd_dir, stride = 100), initial_params = x0)
+    @test length(load_samples(odd_dir)) == 120
+    rm(odd_dir, recursive = true)
+
     # The DiskStore callback fires once per batch and receives the unified `info` NamedTuple
     # (shared with the ReactantNUTS disk path). Check the guaranteed fields are populated.
     seen = NamedTuple[]

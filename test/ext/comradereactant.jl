@@ -132,6 +132,21 @@ end
     @test out3.nsamples == 100
     @test length(Comrade.postsamples(load_samples(out3))) == 100
 
+    # Every scan file holds `stride` draws except the last, with a trailing one-draw chunk and
+    # after a restart extends a run whose length is not a multiple of the stride.
+    odd = mktempdir()
+    out4 = sample(post, s, 51; saveto = DiskStore(name = odd, stride = 25))
+    @test (out4.nsamples, out4.nfiles) == (51, 3)
+    c4 = Comrade.postsamples(load_samples(out4))
+    @test Comrade.postsamples(load_samples(out4, 51:51)) == c4[51:51]
+    out5 = sample(post, s, 80; saveto = DiskStore(name = odd, stride = 25), restart = true)
+    c5 = load_samples(out5)
+    @test (length(c5), out5.nfiles) == (80, 4)
+    @test Comrade.postsamples(load_samples(out5, 50:56)) == Comrade.postsamples(c5)[50:56]
+    @test Comrade.postsamples(c5)[1:51] == c4
+    @test samplerinfo(c5)[:sampler] == :ReactantNUTS
+    rm(odd, recursive = true)
+
     rm(dir, recursive = true)
 end
 

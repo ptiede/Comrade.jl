@@ -158,4 +158,28 @@ using StructArrays
         @test load_samples(dir, 1:20:21).x == [1.0, 21.0]
     end
 
+    @testset "chains on disk fill each scan file to the stride" begin
+        dir = mktempdir()
+        draws(r) = (StructArray([(; x = Float64(i)) for i in r]), StructArray([(; lp = -Float64(i)) for i in r]))
+        out = Comrade.DiskOutput(dir, 0, 4, 0)
+        for r in (1:3, 4:8, 9:9)
+            out = Comrade.appenddraws(out, draws(r)...)
+        end
+        @test (out.nfiles, out.nsamples) == (3, 9)
+        Comrade.writeindex(out)
+        @test postsamples(load_samples(dir)).x == 1:9
+        @test postsamples(load_samples(out, 3:9)).x == 3:9
+        @test samplerstats(load_samples(out, 9:9)).lp == [-9.0]
+
+        # Draws written after the index was saved are replaced by the next append.
+        Comrade.appenddraws(out, draws(10:11)...)
+        out = Comrade.appenddraws(out, draws(20:22)...)
+        Comrade.writeindex(out)
+        @test postsamples(load_samples(dir)).x == [1:9; 20:22]
+        @test postsamples(load_samples(dir, 9:12)).x == [9, 20, 21, 22]
+
+        # Scan files the index does not count are not read.
+        Comrade.appenddraws(out, draws(30:40)...)
+        @test length(load_samples(dir)) == 12
+    end
 end

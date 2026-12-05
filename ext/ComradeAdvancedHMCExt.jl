@@ -115,40 +115,25 @@ end
 # Disk sampling stuff goes here
 function initialize(
         rng::Random.AbstractRNG, tpost::Comrade.TransformedVLBIPosterior,
-        sampler::AbstractHMCSampler, nsamples, outbase, args...;
+        sampler::AbstractHMCSampler, nsamples, args...;
         n_adapts = min(nsamples ÷ 2, 1000),
         initial_params = nothing, outdir = "Results",
         output_stride = min(100, nsamples),
         restart = false,
         kwargs...
     )
-
     if restart
-        @assert isfile(joinpath(outdir, "checkpoint.jls")) "Checkpoint file does not exist in $(outdir)"
-        tmp = deserialize(joinpath(outdir, "checkpoint.jls"))
-        (; pt, state, out, iter) = tmp
-        if (iter) * output_stride >= nsamples
-            @warn("Not sampling because the current number of samples is greater than the number you requested")
-            return pt, state, iter
-        end
-
-        if iter * output_stride != nsamples
-            @warn(
-                "The number of samples wanted in the stored checkpoint does not match the number of samples requested." *
-                    "Changing to the number you requested"
-            )
-        end
-        @info "Resuming from checkpoint on iteration $(iter + 1)"
-        return pt, state, iter
+        ckpt = joinpath(outdir, "checkpoint.jls")
+        isfile(ckpt) || throw(ArgumentError("cannot restart: no checkpoint at $ckpt"))
+        (; pt, state) = deserialize(ckpt)
+        return pt, state
     end
 
     if isnothing(initial_params)
         @warn "No starting location chosen, picking start from prior"
     end
     t = AbstractMCMC.steps(rng, tpost, sampler; initial_params, n_adapts, kwargs...)
-    pt = Iterators.partition(t, output_stride)
-
-    return pt, nothing, 0
+    return Iterators.partition(t, output_stride), nothing
 end
 
 
@@ -174,14 +159,19 @@ function ahmc_disk_callback(info)
     return (; info.round, info.num_samples, info.step_size, n_divergences = ndiv)
 end
 
-function _process_samples(pt, tpost, next, time, nscans, out, outbase, outdir, iter, callback)
-    (chain, state) = next
-    stats = getproperty.(chain, :stat)
-    samples = transform.(Ref(tpost), getproperty.(getproperty.(chain, :z), :θ))
+# Append the chunk `next` (at most `remaining` of its draws) to the chain `out` on disk,
+# then save the checkpoint before the index, so a crash between them loses draws from the
+# index instead of counting a chunk the sampler will draw again.
+function _process_samples(pt, tpost, next, time, nscans, out, remaining, outdir, round, callback)
+    (chunk, state) = next
+    chunk = chunk[1:min(length(chunk), remaining)]
+    stats = getproperty.(chunk, :stat)
+    samples = transform.(Ref(tpost), getproperty.(getproperty.(chunk, :z), :θ))
     s = PosteriorSamples(samples, stats; metadata = Dict(:sampler => :AHMC))
 
-    serialize(outbase * (@sprintf "%05d.jls" iter), (samples = Comrade.postsamples(s), stats = Comrade.samplerstats(s)))
-    serialize(joinpath(outdir, "checkpoint.jls"), (; pt, state, out, iter))
+    out = Comrade.appenddraws(out, Comrade.postsamples(s), Comrade.samplerstats(s))
+    serialize(joinpath(outdir, "checkpoint.jls"), (; pt, state, out, iter = round))
+    Comrade.writeindex(out)
 
     # Build the unified callback `info` (see `Comrade.default_disk_callback`). Backend-specific
     # data goes under `extras` (NOT part of the cross-backend contract); here that is the full
@@ -189,7 +179,7 @@ function _process_samples(pt, tpost, next, time, nscans, out, outbase, outdir, i
     # report the richer per-batch summary.
     ss = samplerstats(s)
     info = (;
-        round = iter, nrounds = nscans,
+        round, nrounds = nscans,
         num_samples = length(samples), time,
         step_size = last(ss.step_size),
         params = last(samples),
@@ -197,7 +187,7 @@ function _process_samples(pt, tpost, next, time, nscans, out, outbase, outdir, i
         extras = (; stats = ss),
     )
     callback(info)
-    return state
+    return out, state
 end
 
 function sample_to_disk(
@@ -222,33 +212,41 @@ function sample_to_disk(
     end
 
     tpost = Comrade.resolve_disk_transport(post, outdir, restart, transport_method)
-    nscans = nsamples ÷ output_stride + (nsamples % output_stride != 0 ? 1 : 0)
-    mkpath(joinpath(outdir, "samples"))
-    outbase = joinpath(outdir, "samples", "output_scan_")
+    if restart
+        pf = joinpath(outdir, "parameters.jls")
+        isfile(pf) || throw(ArgumentError("cannot restart: no index at $pf"))
+        prev = deserialize(pf).params
+        # The checkpointed sampler draws chunks of the saved chain's stride.
+        output_stride = prev.stride
+        out = Comrade.DiskOutput(abspath(outdir), prev.nfiles, prev.stride, prev.nsamples)
+        if out.nsamples >= nsamples
+            @warn "Not sampling: the chain in $outdir already holds $(out.nsamples) draws, and $nsamples were requested"
+            return out
+        end
+        @info "Resuming from draw $(out.nsamples + 1)"
+    else
+        Comrade.clearchain(outdir)
+        out = Comrade.DiskOutput(abspath(outdir), 0, output_stride, 0)
+        mkpath(outdir)
+        serialize(joinpath(outdir, "metadata.jls"), Dict{Symbol, Any}(:sampler => :AHMC))
+    end
 
-    pt, state, i = initialize(
-        rng, tpost, sampler, nsamples, outbase, args...;
+    nscans = cld(nsamples, output_stride)
+    pt, state = initialize(
+        rng, tpost, sampler, nsamples, args...;
         n_adapts,
         initial_params, restart, outdir, output_stride, kwargs...
     )
 
-    # Now save the output
-    out = Comrade.DiskOutput(abspath(outdir), nscans, output_stride, nsamples)
-    serialize(joinpath(outdir, "parameters.jls"), (; params = out))
-
-    next = nothing
-    while i < nscans
+    round = cld(out.nsamples, output_stride)
+    while out.nsamples < nsamples
+        next = nothing
         t = @elapsed begin
-            if isnothing(state)
-                next = iterate(pt)
-            else
-                next = iterate(pt, state)
-            end
+            next = isnothing(state) ? iterate(pt) : iterate(pt, state)
         end
-        i += 1
-        state = _process_samples(pt, tpost, next, t, nscans, out, outbase, outdir, i, callback)
+        round += 1
+        out, state = _process_samples(pt, tpost, next, t, nscans, out, nsamples - out.nsamples, outdir, round, callback)
     end
-
 
     return out
 end
