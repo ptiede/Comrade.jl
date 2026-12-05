@@ -36,7 +36,8 @@ abstract type AbstractVLBIPosterior end
 Computes the log-prior of the posterior `d` with parameters `θ`.
 """
 logprior(d::AbstractVLBIPosterior, θ) = logdensityof(d.prior, θ)
-logprior(d::AbstractVLBIPosterior, ::NamedTuple{()}) = zero(real(eltype(baseimage(weight(_commonvis(d.data))))))
+# The scalar type of the weights: coherency data have matrix weights.
+logprior(d::AbstractVLBIPosterior, ::NamedTuple{()}) = zero(real(eltype(eltype(baseimage(weight(_commonvis(d.data)))))))
 
 LogDensityProblems.logdensity(d::AbstractVLBIPosterior, θ) = logdensityof(d, θ)
 LogDensityProblems.dimension(d::AbstractVLBIPosterior) = dimension(d)
@@ -170,12 +171,10 @@ end
     return zero(img)
 end
 
+# The scalar type of the image: a polarized image holds `StokesParams`.
 @inline function logdensityofimg(lklhds::Tuple{}, img::AbstractArray{T}) where {T}
-    return zero(T)
+    return zero(real(eltype(T)))
 end
-
-# The components of a `MultiSkyModel`.
-@inline logdensityofimg(lklhds::Tuple{}, img::Tuple) = sum(map(i -> logdensityofimg(lklhds, i), img))
 
 
 include("likelihood.jl")

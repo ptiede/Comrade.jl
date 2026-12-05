@@ -172,4 +172,22 @@ end
         @test_throws "visibility-domain data product" VLBIPosterior((; A = ()); sky = (; A = skym), instrument = intm)
         @test_throws "one table of visibilities" VLBIPosterior((; A = (dvis, ObsTable(VisAmplitudes(), later(dvis, 1)))); sky = (; A = skym), instrument = intm)
     end
+
+    @testset "polarized data: empty prior and fields without image data" begin
+        _, _, _, _, _, dcoh = load_data()
+        g = spatialgrid(μas2rad(150.0), μas2rad(150.0), 32, 32)
+        psky = SkyModel(test_skymodel_polarized, test_prior(), g; metadata = (; lp = 0.1))
+        fd = ImgNormalData(img -> fluxdensity(img).I, 1.0, 0.1)
+        post = VLBIPosterior((; A = (dcoh, fd), B = dcoh); sky = (; A = psky, B = psky))
+        x = prior_sample(post)
+        withimg = VLBIPosterior(dcoh, fd; sky = psky)
+        plain = VLBIPosterior(dcoh; sky = psky)
+        @test logdensityof(post, x) ≈ logdensityof(withimg, (; sky = x.sky.A)) + logdensityof(plain, (; sky = x.sky.B))
+
+        m = PolarizedModel(Gaussian(), 0.1 * Gaussian(), 0.05 * Gaussian(), 0.01 * Gaussian())
+        fixed = VLBIPosterior(dcoh; sky = FixedSkyModel(modify(m, Stretch(μas2rad(20.0))), g))
+        @test iszero(Comrade.logprior(fixed, (;)))
+        @test Comrade.logprior(fixed, (;)) isa Real
+        @test logdensityof(fixed, (;)) ≈ Comrade.loglikelihood(fixed, (;))
+    end
 end
