@@ -483,6 +483,20 @@ end
         end
     end
 
+    # SM keeps a single time stamp, so its own `FixedInit` chain has no free point.
+    @instrument function gmint_reactant_bm_nofree()
+        return @jones begin
+            lg ~ ArrayPrior(
+                GaussMarkovStationPrior(ScanSeg(); Ti = BrownianMotion(D = VLBIExponential(0.1)), init = FixedInit(0.0));
+                SM = GaussMarkovStationPrior(ScanSeg(); Ti = BrownianMotion(D = VLBIUniform(0.0, 0.5)), init = FixedInit(0.0))
+            )
+            return Jones(exp(lg))
+        end
+    end
+    rows = datarows(vis)
+    tsm = minimum(r.Ti for r in rows if :SM in r.stations)
+    vis_sm1 = flag(vis, map(r -> :SM in r.stations && r.Ti != tsm, rows))
+
     @instrument function gmint_reactant_wb()
         return @jones begin
             gp ~ ArrayPrior(
@@ -537,13 +551,13 @@ end
 
     nwhile(hlo) = length(collect(eachmatch(r"stablehlo\.while", repr(hlo))))
 
-    function check_matches_cpu(intm)
-        post_cpu = VLBIPosterior(vis; sky = skym, instrument = intm, admode = nothing)
-        tpost_cpu = asflat(post_cpu)
+    function check_matches_cpu(intm; data = vis, space = nothing)
+        post_cpu = VLBIPosterior(data; sky = skym, instrument = intm, admode = nothing)
+        tpost_cpu = Comrade.maybe_transport(post_cpu, space)
         x0 = prior_sample(Random.Xoshiro(31), tpost_cpu)
 
         post = todevice(post_cpu, Reactant.Sharding.NoSharding())
-        tpost = asflat(post)
+        tpost = Comrade.maybe_transport(post, space)
         x0_r = todevice(x0, tpost)
 
         # No `stablehlo.while` may remain: each costs ~100-200 us of device latency per
@@ -565,6 +579,9 @@ end
     end
     @testset "BrownianMotion FixedInit" begin
         check_matches_cpu(gmint_reactant_bm())
+    end
+    @testset "BrownianMotion FixedInit, a station in one scan ($(Comrade._space_name(space)))" for space in (nothing, Comrade.PT.StdNormal())
+        check_matches_cpu(gmint_reactant_bm_nofree(); data = vis_sm1, space)
     end
     @testset "WrappedBrownian UniformInit refant (non-centered default)" begin
         check_matches_cpu(gmint_reactant_wb())
