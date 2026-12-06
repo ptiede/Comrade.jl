@@ -209,7 +209,7 @@ component per station, or per station and frequency range of a [`ByFrequency`](@
 labeled `(:AA, k)` for range `k`.
 
 Throws if `path` is not a chain term with fitted hyperparameters, or if a station's chain is
-grouped or wrapped non-centered: the move needs the chain density of each station.
+wrapped non-centered: the move needs the chain density of each station.
 """
 function chain_hyper_moves(view::CoordinateView, path::Tuple)
     t = node(view, path)
@@ -233,7 +233,7 @@ function chain_hyper_moves(view::CoordinateView, path::Tuple)
         )
         return only(moved)
     end
-    chains = values(t.dists.chains)
+    chains = chainlist(t.dists)
     blocks = _chain_blocks(t, chains, r[(nh + 1):end])
     tag = path[end]
     return map(unique(last.(labels))) do f
@@ -243,12 +243,6 @@ function chain_hyper_moves(view::CoordinateView, path::Tuple)
         ix = map(k -> [i for (i, c) in pairs(chains) if c isa MarkovChains && c.stations === Val((k,))], hkeys)
         specs = map(i -> chains[i], ix)
         for (s, sp) in zip(hkeys, specs)
-            isempty(sp) && throw(
-                ArgumentError(
-                    "station $s of $path has no per-station chain whose density chain_hyper_moves can " *
-                        "evaluate (a grouped chain?); the move needs log p(g | h) of the station"
-                )
-            )
             any(_fused_flat, sp) && throw(
                 ArgumentError(
                     "station $s of $path is a wrapped non-centered chain, whose chain_term is not " *

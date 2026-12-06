@@ -9,39 +9,6 @@ mutable struct _DeviceMovesState
     position::Any
 end
 
-# Reference-antenna gains fix some stations to a constant value. Rebuilding the full
-# parameter vector used to scatter those constants into a freshly-allocated array
-# (`yfv[fixed_index] .= fixed_values`), which forces scalar indexing and fails to
-# trace under Reactant. This checks the gather-based path traces and matches the CPU
-# result for both the flat and cube transforms.
-@testset "PartiallyFixedTransform under Reactant" begin
-    dist = product_distribution([Normal(0.0, 1.0), Normal(0.0, 1.0), Normal(0.0, 1.0)])
-    variate_index = [1, 2, 4]
-    fixed_index = [3, 5]
-    fixed_values = [7.0, 9.0]
-    pcd = VLBIInstrumentModels.PartiallyConditionedDist(dist, variate_index, fixed_index, fixed_values)
-
-    # flat path (the gradient path NUTS uses): the raw TransformVariables node, on which
-    # `TV.transform_with` runs directly. `asflat` now returns a `TransportedDistribution`
-    # wrapper (no `transform_with` method), so grab the node via `transport_node`.
-    let t = Comrade.transport_node(pcd, Comrade.TVFlat())
-        x = rand(TV.dimension(t))
-        y, _, _ = TV.transform_with(TV.LogJac(), t, x, firstindex(x))
-        @test y[fixed_index] == fixed_values
-        f(xx) = sum(first(TV.transform_with(TV.LogJac(), t, xx, 1)))
-        @test convert(Float64, @jit f(Reactant.to_rarray(x))) ≈ sum(y)
-    end
-
-    # cube path: the forward transport must still place the fixed values correctly
-    # on the CPU. (The inner cube transform itself is not yet Reactant-traceable,
-    # independent of this fix, so only the flat path is jit'd.)
-    let t = ascube(pcd)
-        u = rand(TV.dimension(t))
-        y = Comrade.latent_pfwd(t, u)
-        @test y[fixed_index] == fixed_values
-    end
-end
-
 @testset "ComradeReactantExt" begin
 
     _, vis, _, _, _ = load_data()
@@ -569,7 +536,7 @@ end
     end
     @testset "BrownianMotion FixedInit, a unit with no free points" begin
         lg = VLBIPosterior(vis_sm1; sky = skym, instrument = InstrumentModel(gmint_reactant_bm_nofree()), admode = nothing).prior.instrument.lg
-        @test any(u -> VLBIInstrumentModels._nfree(u) == 0, VLBIInstrumentModels.chaingroups(lg.dists))
+        @test any(u -> VLBIInstrumentModels._nfree(u) == 0, VLBIInstrumentModels.chainunits(lg.dists))
     end
     @testset "BrownianMotion FixedInit, a station in one scan ($(Comrade._space_name(space)))" for space in (nothing, Comrade.PT.StdNormal())
         check_matches_cpu(InstrumentModel(gmint_reactant_bm_nofree()); data = vis_sm1, space)

@@ -10,6 +10,9 @@ import TransformVariables as TV
 
 _gm_test_data() = load_test_table()
 
+# The entries of each station of the station map `sm`, in order.
+_stationentries(sm) = [findall(==(s), sm.stations) for s in unique(sm.stations)]
+
 function _gm_test_sky()
     tm(θ, _, _) = θ.f1 * stretched(Gaussian(), θ.σ1, θ.σ1)
     prior = (f1 = VLBIUniform(0.5, 1.5), σ1 = VLBIUniform(μas2rad(1.0), μas2rad(100.0)))
@@ -383,7 +386,7 @@ end
             @test isfinite(logdensityof(tp, randn(rng, dimension(tp))))
             x = 3 .* randn(rng, dimension(tp))
             y = Comrade.transform(tp, x)
-            @test all(v -> -1 ≤ v ≤ 1, parent(y.instrument.lg.params)[VLBIInstrumentModels.lookup(post.prior.instrument.lg.stationmap).LM])
+            @test all(v -> -1 ≤ v ≤ 1, parent(y.instrument.lg.params)[findall(==(:LM), post.prior.instrument.lg.stationmap.stations)])
             @test Comrade.inverse(tp, y) ≈ x
         end
         tpc = ascube(post)
@@ -440,7 +443,7 @@ end
         # level degeneracy with a separate circular offset term
         post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_anch()))
         s = prior_sample(rng, post)
-        chinds = VLBIInstrumentModels.lookup(post.prior.instrument.dgp.stationmap)
+        chinds = _stationentries(post.prior.instrument.dgp.stationmap)
         # every station's first point is exactly zero, in rand and through the transform
         @test all(inds -> iszero(parent(s.instrument.dgp.params)[first(inds)]), chinds)
         @test isfinite(logdensityof(post, s))
@@ -463,7 +466,7 @@ end
         # FixedInit + centered + fitted hyperparameters
         postcc = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_anchcent()))
         scc = prior_sample(rng, postcc)
-        chindscc = VLBIInstrumentModels.lookup(postcc.prior.instrument.dgp.stationmap)
+        chindscc = _stationentries(postcc.prior.instrument.dgp.stationmap)
         @test all(inds -> iszero(parent(scc.instrument.dgp.params)[first(inds)]), chindscc)
         tpcc = asflat(postcc)
         xcc = prior_sample(rng, tpcc)
@@ -477,7 +480,7 @@ end
         # a nonzero init value propagates exactly through rand and the transform
         post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_fixval()))
         s = prior_sample(rng, post)
-        chinds = VLBIInstrumentModels.lookup(post.prior.instrument.lg.stationmap)
+        chinds = _stationentries(post.prior.instrument.lg.stationmap)
         @test all(inds -> parent(s.instrument.lg)[first(inds)] == 0.3, chinds)
         @test isfinite(logdensityof(post, s))
         tp = asflat(post)
@@ -513,7 +516,7 @@ end
         # random-walk drift from a fixed start with a fitted diffusion coefficient
         post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_bm()))
         s = prior_sample(rng, post)
-        chinds = VLBIInstrumentModels.lookup(post.prior.instrument.lg.stationmap)
+        chinds = _stationentries(post.prior.instrument.lg.stationmap)
         @test all(inds -> iszero(parent(s.instrument.lg.params)[first(inds)]), chinds)
         @test all(h -> keys(h) == (:D,), values(s.instrument.lg.hyperparams))
         @test isfinite(logdensityof(post, s))
@@ -571,15 +574,16 @@ end
                 values(y2.instrument.gp.hyperparams), values(y.instrument.gp.hyperparams)
             )
         )
-        # the flat lift is proper: the sheet weights break the 2π periodicity
-        jc = LogDensityProblems.dimension(tp)
-        ℓ0 = logdensityof(tp, xf)
-        shift(δ) = (z = copy(xf); z[jc] += δ; logdensityof(tp, z))
-        # Only the symmetry breaking is checked, not its sign: `jc` need not be a phase
-        # coordinate, and a prior sample need not sit on the favored sheet.
+        # the flat lift of the phase prior is proper: its density is not 2π-periodic in a
+        # latent phase coordinate and decays far from the origin
+        gp = post.prior.instrument.gp
+        node = Comrade.transport_node(gp, Comrade.TVFlat())
+        flatgp(z) = (r = TV.transform_with(TV.LogJac(), node, z, 1); logpdf(gp, r[1]) + r[2])
+        zg = TV.inverse(node, y.instrument.gp)
+        ℓ0 = flatgp(zg)
+        shift(δ) = (z = copy(zg); z[end] += δ; flatgp(z))
         @test !isapprox(shift(2π), ℓ0)
         @test !isapprox(shift(-2π), ℓ0)
-        # the density decays far from the origin
         @test shift(40π) < ℓ0 - 10
         @test shift(-40π) < ℓ0 - 10
         # wrapped chains refuse the Std transports
