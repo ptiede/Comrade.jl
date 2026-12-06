@@ -133,18 +133,14 @@ function _moves_gm_sky()
     prior = (f1 = VLBIUniform(0.5, 1.5), σ1 = VLBIUniform(μas2rad(10.0), μas2rad(40.0)))
     return SkyModel(tm, prior, spatialgrid(μas2rad(150.0), μas2rad(150.0), 16, 16))
 end
-@instrument function _moves_gm_instrument()
-    return @jones begin
-        lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0))))
-        gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 0.5, τ = 2.0)); refant = SensitiveReference(0.0))
-        return Jones(exp(complex(lg, gp)))
-    end
+@jones function _moves_gm_instrument()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0))))
+    gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 0.5, τ = 2.0)); refant = SensitiveReference(0.0))
+    return Jones(exp(complex(lg, gp)))
 end
-@instrument function _moves_wrapped_instrument()
-    return @jones begin
-        gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = WrappedOrnsteinUhlenbeck(σ = 0.5, τ = 2.0)); refant = SensitiveReference(0.0))
-        return Jones(exp(complex(0.0, gp)))
-    end
+@jones function _moves_wrapped_instrument()
+    gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = WrappedOrnsteinUhlenbeck(σ = 0.5, τ = 2.0)); refant = SensitiveReference(0.0))
+    return Jones(exp(complex(0.0, gp)))
 end
 
 # `move` without its `likelihood_invariant` flag.
@@ -166,7 +162,7 @@ mutable struct _MovesState
 end
 
 @testset "chain moves and MoveSet" begin
-    post = VLBIPosterior(_moves_gm_data(); sky = _moves_gm_sky(), instrument = _moves_gm_instrument())
+    post = VLBIPosterior(_moves_gm_data(); sky = _moves_gm_sky(), instrument = InstrumentModel(_moves_gm_instrument()))
     sp = Comrade.PT.StdNormal()
     rng = Random.Xoshiro(11)
     θs = [prior_sample(rng, post) for _ in 1:2]
@@ -213,7 +209,7 @@ end
     @test_throws "is not a Gauss–Markov chain term with fitted hyperparameters" chain_hyper_moves(CoordinateView(post), (:instrument, :gp))
     @test MoveSet(post, chain_hyper_moves(CoordinateView(post), (:instrument, :lg))) isa MoveSet
     @test_throws "is componentwise, which needs a move that leaves the likelihood unchanged" MoveSet(post, (_NotInvariant(first(chain_hyper_moves(CoordinateView(post), (:instrument, :lg)))),))
-    @test_throws "may be wrapped" PhaseSheetMove(VLBIPosterior(_moves_gm_data(); sky = _moves_gm_sky(), instrument = _moves_wrapped_instrument()), (:gp,))
+    @test_throws "may be wrapped" PhaseSheetMove(VLBIPosterior(_moves_gm_data(); sky = _moves_gm_sky(), instrument = InstrumentModel(_moves_wrapped_instrument())), (:gp,))
     @test_throws "no instrument parameter gq" PhaseSheetMove(post, (:gq,))
     @test_throws "power must be positive" flux_gain_move(CoordinateView(post); flux = (:sky, :f1), gains = (:instrument, :lg), power = 0)
 

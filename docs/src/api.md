@@ -95,8 +95,9 @@ Comrade.skymodel(::Comrade.AbstractVLBIPosterior, ::Any)
 ### Instrument Models
 
 ```@docs
-Comrade.@instrument
 Comrade.@jones
+Comrade.VLBIInstrumentModels.defaultcoordinates
+Comrade.VLBIInstrumentModels.StationCell
 Comrade.VLBIInstrumentModels.CalTable
 Comrade.caltable(::Comrade.StationArray)
 Comrade.stationparams

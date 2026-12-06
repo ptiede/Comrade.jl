@@ -1,7 +1,7 @@
 export @sky
 
-# `_kwname`, `_contains_tilde`, `_scan_used_names`, and `_split_tildes` are shared with the
-# `@instrument` / `@jones` macros; see src/macro_utils.jl.
+# `_kwname`, `_scan_used_names`, and `_split_tildes` come from
+# VLBIInstrumentModels' `macro_utils.jl`, shared with `@jones`.
 
 function _sky_impl(fexpr)
     Meta.isexpr(fexpr, :function) ||

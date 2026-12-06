@@ -184,27 +184,24 @@ prior = (;
 skym = SkyModel(sky, prior, grid; algorithm = ReactantNUFFTAlg(), metadata = skymeta)
 
 
-# Now we will fit gains since our data product are complex visibilities. We use the
-# `@instrument` macro to bundle the Jones matrices and their priors in one block. Each Jones
-# term is a `@jones` block whose `name ~ ArrayPrior(...)` lines are its priors and whose body
-# builds and returns the Jones matrix.
-@instrument function instrument()
-    return @jones begin
-        lg ~ ArrayPrior(
-            IIDStationPrior(IntegSeg(), VLBIGaussian(0.0, 0.5))
-        )
-        ## Circular random-walk phases: a coherence time of 80 s (τ ≈ 0.022 hr) gives
-        ## ≈ 0.5 rad drift per 10 s integration, starting uniform on the circle so no
-        ## separate offset term is needed.
-        gp ~ ArrayPrior(
-            GaussMarkovStationPrior(IntegSeg(); Ti = WrappedBrownian(τ = 2 / 90), init = UniformInit());
-            refant = SensitiveReference(0.0),
-        )
-        ## A single complex gain for each station.
-        return Jones(exp(complex(lg, gp)))
-    end
+# Now we will fit gains since our data product are complex visibilities. We define the
+# Jones term with the `@jones` macro. Its `name ~ ArrayPrior(...)` lines are the term's priors
+# and its body builds and returns the Jones matrix.
+@jones function gainterm()
+    lg ~ ArrayPrior(
+        IIDStationPrior(IntegSeg(), VLBIGaussian(0.0, 0.5))
+    )
+    ## Circular random-walk phases: a coherence time of 80 s (τ ≈ 0.022 hr) gives
+    ## ≈ 0.5 rad drift per 10 s integration, starting uniform on the circle so no
+    ## separate offset term is needed.
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(IntegSeg(); Ti = WrappedBrownian(τ = 2 / 90), init = UniformInit());
+        refant = SensitiveReference(0.0),
+    )
+    ## A single complex gain for each station.
+    return Jones(exp(complex(lg, gp)))
 end
-intmodel = instrument()
+intmodel = InstrumentModel(gainterm())
 
 
 # Since we are fitting closures we do not need to include an instrument model, since

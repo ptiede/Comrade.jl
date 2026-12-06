@@ -234,15 +234,13 @@ skym = sky(grid; mimg, ftot = 0.6, cprior)
 # each Jones matrix requires the user to specify a function that converts from parameters
 # to specific parameterization f the jones matrices.
 
-# We bundle the whole instrument model — the Jones matrices and their priors — in a single
-# block with the `@instrument` macro. Each Jones term is its own `@jones` block: the
-# `name ~ ArrayPrior(...)` lines inside are that term's priors, and the block builds and
-# returns the Jones term. The macro lifts each `@jones` body into a named function for us
-# (named functions, unlike closures, serialize reliably).
+# Each Jones term is defined with the `@jones` macro: the `name ~ ArrayPrior(...)` lines
+# inside are that term's priors, and the body builds and returns the Jones term. The macro
+# turns the body into a named function (named functions, unlike closures, serialize reliably).
 #
 # The individual Jones matrices are:
-#   - `G` — the complex gains, in an amplitude/phase decomposition: `gains(gR, gL)`.
-#   - `D` — the leakage (d-)terms in the small-leakage limit `[1 d1; d2 1]`, using a re-im
+#   - `G` (`gainterm`) — the complex gains, in an amplitude/phase decomposition: `gains(gR, gL)`.
+#   - `D` (`leakterm`) — the leakage (d-)terms in the small-leakage limit `[1 d1; d2 1]`, using a re-im
 #     parameterization: `leakage(dR, dL)`.
 # We combine them with `*`: the instrument's Jones matrix is the product `J = G*D`.
 
@@ -271,31 +269,28 @@ wb_phase(τ0) = GaussMarkovStationPrior(ScanSeg(); Ti = WrappedBrownian(τ = VLB
 wou_phase(σ0, τ0) = GaussMarkovStationPrior(ScanSeg(); Ti = WrappedOrnsteinUhlenbeck(σ = VLBIExponential(σ0), τ = VLBIInverseGamma(1.0, -log(0.1) * τ0)))
 
 
-@instrument function instrument()
-    ## Complex gains: amplitude/phase decomposition.
-    G = @jones begin
-        lgR ~ ArrayPrior(ou_amp(0.2, 0.5); LM = ou_amp(1.0, 0.5))
-        lgrat ~ ArrayPrior(ou_amp(0.2, 8.0))
-        gpR ~ ArrayPrior(wb_phase(0.5); refant = SensitiveReference(0.0))
-        gprat ~ ArrayPrior(wou_phase(0.2, 12.0); refant = SingleReference(:AA, 0.0))
-        gR = exp(complex(lgR, gpR))
-        gL = gR * exp(complex(lgrat, gprat))
-        return Jones(gains(gR, gL))
-    end
-    ## Leakage/d-terms (re-im parameterization).
-    D = @jones begin
-        dRx ~ ArrayPrior(IIDStationPrior(TrackSeg(), VLBIGaussian(0.0, 0.2)))
-        dRy ~ ArrayPrior(IIDStationPrior(TrackSeg(), VLBIGaussian(0.0, 0.2)))
-        dLx ~ ArrayPrior(IIDStationPrior(TrackSeg(), VLBIGaussian(0.0, 0.2)))
-        dLy ~ ArrayPrior(IIDStationPrior(TrackSeg(), VLBIGaussian(0.0, 0.2)))
-        return Jones(leakage(complex(dRx, dRy), complex(dLx, dLy)))
-    end
-    ## Combine into the full Jones matrix J = G*D.
-    return G * D
+## Complex gains: amplitude/phase decomposition.
+@jones function gainterm()
+    lgR ~ ArrayPrior(ou_amp(0.2, 0.5); LM = ou_amp(1.0, 0.5))
+    lgrat ~ ArrayPrior(ou_amp(0.2, 8.0))
+    gpR ~ ArrayPrior(wb_phase(0.5); refant = SensitiveReference(0.0))
+    gprat ~ ArrayPrior(wou_phase(0.2, 12.0); refant = SingleReference(:AA, 0.0))
+    gR = exp(complex(lgR, gpR))
+    gL = gR * exp(complex(lgrat, gprat))
+    return Jones(gains(gR, gL))
 end
 
-# Building the instrument model is now a single call.
-intmodel = instrument()
+## Leakage/d-terms (re-im parameterization).
+@jones function leakterm()
+    dRx ~ ArrayPrior(IIDStationPrior(TrackSeg(), VLBIGaussian(0.0, 0.2)))
+    dRy ~ ArrayPrior(IIDStationPrior(TrackSeg(), VLBIGaussian(0.0, 0.2)))
+    dLx ~ ArrayPrior(IIDStationPrior(TrackSeg(), VLBIGaussian(0.0, 0.2)))
+    dLy ~ ArrayPrior(IIDStationPrior(TrackSeg(), VLBIGaussian(0.0, 0.2)))
+    return Jones(leakage(complex(dRx, dRy), complex(dLx, dLy)))
+end
+
+# The instrument model is built from the full Jones matrix J = G*D.
+intmodel = InstrumentModel(gainterm() * leakterm())
 
 # Putting it all together, we form our likelihood and posterior objects for optimization and
 # sampling, and specifying to use Enzyme.Reverse with runtime activity for AD.

@@ -102,20 +102,18 @@ skym = source(spatialgrid(μas2rad(200.0), μas2rad(200.0), 64, 64));
 # Its gain phase `gp` is free per scan and IF. `SensitiveReference` fixes the phase of one
 # station in each scan and IF to zero, the one with the largest total data weight, since only
 # phase differences are measured. We simulate the data with this model.
-@instrument function gains()
-    return @jones begin
-        lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)); LM = IIDStationPrior(ScanSeg(), Normal(0.0, 0.5)))
-        lif ~ ArrayPrior(IIDStationPrior(EpochSeg() ⊗ SpwSeg(), Normal(0.0, 0.05)))
-        gp ~ ArrayPrior(IIDStationPrior(ScanSeg() ⊗ SpwSeg(), DiagonalVonMises(0.0, inv(π^2))); refant = SensitiveReference(0.0))
-        return Jones(exp(complex(lg + lif, gp)))
-    end
+@jones function gainterm()
+    lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)); LM = IIDStationPrior(ScanSeg(), Normal(0.0, 0.5)))
+    lif ~ ArrayPrior(IIDStationPrior(EpochSeg() ⊗ SpwSeg(), Normal(0.0, 0.05)))
+    gp ~ ArrayPrior(IIDStationPrior(ScanSeg() ⊗ SpwSeg(), DiagonalVonMises(0.0, inv(π^2))); refant = SensitiveReference(0.0))
+    return Jones(exp(complex(lg + lif, gp)))
 end
 
 # A posterior of one source with several tables takes a `NamedTuple` of tables and a single
 # sky model. Every table is evaluated on its own baselines and frequencies, and all of them
 # share the sky parameters.
 using Enzyme
-post_sim = VLBIPosterior((; B86 = t86, B230 = t230); sky = skym, instrument = gains());
+post_sim = VLBIPosterior((; B86 = t86, B230 = t230); sky = skym, instrument = InstrumentModel(gainterm()));
 
 # ## Simulating the Data
 
@@ -160,15 +158,14 @@ skysummary(xclosures.sky)
 # phases: with `selfcal = ScanSeg() ⊗ SpwSeg()` the phase of each station, scan and IF is the
 # self-calibration solution for the current sky model plus a residual parameter
 # `selfcal_residual` (see [`InstrumentModel`](@ref)). The Jones term holds only the gain
-# amplitudes, with the same two terms as the simulation.
-@instrument selfcal = ScanSeg() ⊗ SpwSeg() function amplitudes()
-    return @jones begin
-        lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)); LM = IIDStationPrior(ScanSeg(), Normal(0.0, 0.5)))
-        lif ~ ArrayPrior(IIDStationPrior(EpochSeg() ⊗ SpwSeg(), Normal(0.0, 0.05)))
-        return Jones(complex(exp(lg + lif)))
-    end
+# amplitudes, with the same two terms as the simulation; `selfcal` is a keyword of
+# `InstrumentModel`.
+@jones function amplitudes()
+    lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)); LM = IIDStationPrior(ScanSeg(), Normal(0.0, 0.5)))
+    lif ~ ArrayPrior(IIDStationPrior(EpochSeg() ⊗ SpwSeg(), Normal(0.0, 0.05)))
+    return Jones(complex(exp(lg + lif)))
 end
-post = VLBIPosterior((; B86 = vis86, B230 = vis230); sky = skym, instrument = amplitudes());
+post = VLBIPosterior((; B86 = vis86, B230 = vis230); sky = skym, instrument = InstrumentModel(amplitudes(); selfcal = ScanSeg() ⊗ SpwSeg()));
 
 # We start L-BFGS from the closure fit, unit gain amplitudes and zero phase residuals. The
 # residuals have a prior on the circle, which has no transport to the flat space

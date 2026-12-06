@@ -104,21 +104,18 @@ end
 
 using VLBIImagePriors
 using Distributions
-# We use the `@instrument` macro to bundle the Jones matrices and their priors in one block.
-# Each Jones term is a `@jones` block whose `name ~ ArrayPrior(...)` lines are its priors and
-# whose body builds and returns the Jones matrix.
-@instrument function instrument()
-    return @jones begin
-        lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 0.2)); LM = IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 1.0)))
-        gp ~ ArrayPrior(
-            GaussMarkovStationPrior(ScanSeg(); Ti = WrappedBrownian(τ = 0.1), init = UniformInit());
-            refant = SensitiveReference(0.0)
-        )
-        ## A single complex gain for each station.
-        return Jones(exp(complex(lg, gp)))
-    end
+# We define the Jones term with the `@jones` macro. Its `name ~ ArrayPrior(...)` lines are
+# the term's priors and its body builds and returns the Jones matrix.
+@jones function gainterm()
+    lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 0.2)); LM = IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 1.0)))
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = WrappedBrownian(τ = 0.1), init = UniformInit());
+        refant = SensitiveReference(0.0)
+    )
+    ## A single complex gain for each station.
+    return Jones(exp(complex(lg, gp)))
 end
-intmodel = instrument()
+intmodel = InstrumentModel(gainterm())
 
 # Now let's define our grid and the data-dependent prior, then build the sky model.
 fovxy = μas2rad(150.0)

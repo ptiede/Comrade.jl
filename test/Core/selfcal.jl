@@ -16,33 +16,20 @@ function _selfcal_test_sky()
     return SkyModel(tm, prior, spatialgrid(μas2rad(150.0), μas2rad(150.0), 32, 32))
 end
 
-@instrument function amplitude_gains()
-    return @jones begin
-        lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)))
-        return Jones(complex(exp(lg)))
-    end
+@jones function amplitude_gains()
+    lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)))
+    return Jones(complex(exp(lg)))
 end
 
-@instrument selfcal = true function selfcal_gains()
-    return @jones begin
-        lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)))
-        return Jones(complex(exp(lg)))
-    end
+@jones function named_residual()
+    selfcal_residual ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)))
+    return Jones(complex(exp(selfcal_residual)))
 end
 
-@instrument selfcal = true function named_residual()
-    return @jones begin
-        selfcal_residual ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)))
-        return Jones(complex(exp(selfcal_residual)))
-    end
-end
-
-@instrument function phase_gains()
-    return @jones begin
-        lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)))
-        gp ~ ArrayPrior(IIDStationPrior(IntegSeg(), VLBIUniform(-π, π)); refant = SensitiveReference(0.0))
-        return Jones(exp(complex(lg, gp)))
-    end
+@jones function phase_gains()
+    lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)))
+    gp ~ ArrayPrior(IIDStationPrior(IntegSeg(), VLBIUniform(-π, π)); refant = SensitiveReference(0.0))
+    return Jones(exp(complex(lg, gp)))
 end
 
 _withphase(θ, φ) = (sky = θ.sky, instrument = (lg = θ.instrument.lg, gp = φ))
@@ -52,8 +39,8 @@ _wrapdiff(a, b) = abs(angle(cis(a - b)))
     rng = Random.Xoshiro(17)
     dvis = _selfcal_test_data()
     skym = _selfcal_test_sky()
-    post = VLBIPosterior(dvis; sky = skym, instrument = selfcal_gains())
-    plain = VLBIPosterior(dvis; sky = skym, instrument = phase_gains())
+    post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(amplitude_gains(); selfcal = true))
+    plain = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(phase_gains()))
 
     @testset "the likelihood is that of the plain model at φ = φ̂ + selfcal_residual" begin
         for _ in 1:3
@@ -74,7 +61,7 @@ _wrapdiff(a, b) = abs(angle(cis(a - b)))
     @testset "φ̂ is the station phase of noise-free data, and zero at the fixed entries" begin
         θtrue = prior_sample(rng, plain)
         dsim = only(simulate_observation(rng, plain, θtrue; add_thermal_noise = false))
-        spost = VLBIPosterior(dsim; sky = skym, instrument = selfcal_gains())
+        spost = VLBIPosterior(dsim; sky = skym, instrument = InstrumentModel(amplitude_gains(); selfcal = true))
         θ = prior_sample(rng, spost)
         res0 = map(zero, θ.instrument.selfcal_residual)
         θ = (sky = θtrue.sky, instrument = (lg = θtrue.instrument.lg, selfcal_residual = res0))
@@ -85,7 +72,7 @@ _wrapdiff(a, b) = abs(angle(cis(a - b)))
         @test maximum(_wrapdiff.(d, d[ref])) < 1.0e-8
         fixed = VLBIInstrumentModels.fixed_indices(spost.prior.instrument.selfcal_residual)
         @test !isempty(fixed) && all(iszero, parent(φ)[fixed])
-        splain = VLBIPosterior(dsim; sky = skym, instrument = phase_gains())
+        splain = VLBIPosterior(dsim; sky = skym, instrument = InstrumentModel(phase_gains()))
         @test Comrade.loglikelihood(spost, θ) ≈ Comrade.loglikelihood(splain, θtrue)
     end
 
@@ -103,8 +90,8 @@ _wrapdiff(a, b) = abs(angle(cis(a - b)))
     @testset "fields at different times" begin
         fields = (; M87 = dvis, CAL = later(dvis, 1))
         skies = (; M87 = skym, CAL = skym)
-        fpost = VLBIPosterior(fields; sky = skies, instrument = selfcal_gains())
-        fplain = VLBIPosterior(fields; sky = skies, instrument = phase_gains())
+        fpost = VLBIPosterior(fields; sky = skies, instrument = InstrumentModel(amplitude_gains(); selfcal = true))
+        fplain = VLBIPosterior(fields; sky = skies, instrument = InstrumentModel(phase_gains()))
         θ = prior_sample(rng, fpost)
         φ = selfcal_phase(fpost, θ)
         @test Comrade.loglikelihood(fpost, θ) ≈ Comrade.loglikelihood(fplain, _withphase(θ, φ))
@@ -121,11 +108,11 @@ _wrapdiff(a, b) = abs(angle(cis(a - b)))
         @test dot(g, v) ≈ fd rtol = 1.0e-4
 
         same = (; M87 = dvis, CAL = dvis)
-        spost = VLBIPosterior(same; sky = skies, instrument = selfcal_gains())
+        spost = VLBIPosterior(same; sky = skies, instrument = InstrumentModel(amplitude_gains(); selfcal = true))
         θs = prior_sample(rng, spost)
         @test Comrade.loglikelihood(spost, θs) ≈
-            Comrade.loglikelihood(VLBIPosterior(same; sky = skies, instrument = phase_gains()), _withphase(θs, selfcal_phase(spost, θs)))
-        @test_throws "for the field CAL" VLBIPosterior((; M87 = dvis, CAL = ObsTable(VisAmplitudes(), later(dvis, 1))); sky = skies, instrument = selfcal_gains())
+            Comrade.loglikelihood(VLBIPosterior(same; sky = skies, instrument = InstrumentModel(phase_gains())), _withphase(θs, selfcal_phase(spost, θs)))
+        @test_throws "for the field CAL" VLBIPosterior((; M87 = dvis, CAL = ObsTable(VisAmplitudes(), later(dvis, 1))); sky = skies, instrument = InstrumentModel(amplitude_gains(); selfcal = true))
     end
 
     @testset "a source with simultaneous bands" begin
@@ -140,7 +127,7 @@ _wrapdiff(a, b) = abs(angle(cis(a - b)))
                 gp = ArrayPrior(IIDStationPrior(IntegSeg() ⊗ BandSeg(bands(lo)..., bands(dvis)...), VLBIUniform(-π, π)); refant = SensitiveReference(0.0)),
             )
         )
-        npost = VLBIPosterior(data; sky = skies, instrument = selfcal_gains())
+        npost = VLBIPosterior(data; sky = skies, instrument = InstrumentModel(amplitude_gains(); selfcal = true))
         nplain = VLBIPosterior(data; sky = skies, instrument = perband)
         θ = prior_sample(rng, npost)
         φ = selfcal_phase(npost, θ)
@@ -149,12 +136,12 @@ _wrapdiff(a, b) = abs(angle(cis(a - b)))
     end
 
     @testset "construction is validated" begin
-        @test selfcal_gains().selfcal && !amplitude_gains().selfcal
-        @test_throws "the prior already has one" named_residual()
+        @test InstrumentModel(amplitude_gains(); selfcal = true).selfcal && !InstrumentModel(amplitude_gains()).selfcal
+        @test_throws "the prior already has one" InstrumentModel(named_residual(); selfcal = true)
         t = dvis
-        @test_throws "exactly one table" VLBIPosterior(ObsTable(VisAmplitudes(), t); sky = skym, instrument = selfcal_gains())
-        @test_throws "exactly one table" VLBIPosterior(t, ObsTable(VisAmplitudes(), t); sky = skym, instrument = selfcal_gains())
-        @test_throws "exactly one table" VLBIPosterior(ObsTable(ClosurePhases(), t); sky = skym, instrument = selfcal_gains())
+        @test_throws "exactly one table" VLBIPosterior(ObsTable(VisAmplitudes(), t); sky = skym, instrument = InstrumentModel(amplitude_gains(); selfcal = true))
+        @test_throws "exactly one table" VLBIPosterior(t, ObsTable(VisAmplitudes(), t); sky = skym, instrument = InstrumentModel(amplitude_gains(); selfcal = true))
+        @test_throws "exactly one table" VLBIPosterior(ObsTable(ClosurePhases(), t); sky = skym, instrument = InstrumentModel(amplitude_gains(); selfcal = true))
 
         scan_selfcal = InstrumentModel(Jones((x, c) -> complex(exp(x.lg)); lg = ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)))); selfcal = ScanSeg())
         @test dimension(VLBIPosterior(t; sky = skym, instrument = scan_selfcal)) == dimension(post)

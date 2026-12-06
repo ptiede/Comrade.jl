@@ -149,18 +149,16 @@ skym = sky(grid; ftot = 1.1, mimg, cprior)
 ou_amp(σ0) = GaussMarkovStationPrior(IntegSeg(); Ti = OrnsteinUhlenbeck(σ = VLBIExponential(σ0), τ = VLBIInverseGamma(1.0, -log(0.1) * 0.1)), centered = true)
 wb_phase(τ0) = GaussMarkovStationPrior(IntegSeg(); Ti = WrappedBrownian(τ = VLBIInverseGamma(1.0, -log(0.1) * τ0)), init = UniformInit())
 
-# Just like the sky model, we use the `@instrument` macro to bundle the Jones matrices and
-# their priors in one block. Each Jones term is a `@jones` block whose `name ~ ArrayPrior(...)`
-# lines are its priors and whose body builds and returns the Jones matrix.
-@instrument function instrument()
-    return @jones begin
-        lg ~ ArrayPrior(ou_amp(0.2); LM = ou_amp(0.5))
-        gp ~ ArrayPrior(wb_phase(0.5); refant = SensitiveReference(0.0))
-        ## A single complex gain for each station.
-        return Jones(exp(complex(lg, gp)))
-    end
+# Just like the sky model, we define the Jones term with a macro, `@jones`. Its
+# `name ~ ArrayPrior(...)` lines are the term's priors and its body builds and returns the
+# Jones matrix. `InstrumentModel` turns the term into the instrument model.
+@jones function gainterm()
+    lg ~ ArrayPrior(ou_amp(0.2); LM = ou_amp(0.5))
+    gp ~ ArrayPrior(wb_phase(0.5); refant = SensitiveReference(0.0))
+    ## A single complex gain for each station.
+    return Jones(exp(complex(lg, gp)))
 end
-intmodel = instrument()
+intmodel = InstrumentModel(gainterm())
 
 
 # To form the posterior we just combine the skymodel, instrument model and the data. To utilize

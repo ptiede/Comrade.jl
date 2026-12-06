@@ -461,6 +461,65 @@ end
 # GaussMarkov instrument priors under Reactant match the CPU value and gradient. Hyperpriors
 # and IID overrides are evaluated pointwise and must accept `::Number`, hence the VLBI*/PT
 # distributions. Each process and form covers a different traced code path.
+@jones function gmint_reactant()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = VLBIExponential(0.1), τ = VLBIExponential(2.0))))
+    gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = VLBIInverseGamma(3.0, 6.0))); refant = SensitiveReference(0.0))
+    return Jones(exp(complex(lg, gp)))
+end
+
+@jones function gmint_reactant_bm()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = BrownianMotion(D = VLBIExponential(0.1)), init = FixedInit(0.0)))
+    return Jones(exp(lg))
+end
+
+@jones function gmint_reactant_bm_nofree()
+    lg ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = BrownianMotion(D = VLBIExponential(0.1)), init = FixedInit(0.0));
+        SM = GaussMarkovStationPrior(ScanSeg(); Ti = BrownianMotion(D = VLBIUniform(0.0, 0.5)), init = FixedInit(0.0))
+    )
+    return Jones(exp(lg))
+end
+
+@jones function gmint_reactant_wb()
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = WrappedBrownian(τ = VLBIInverseGamma(3.0, 6.0)), init = UniformInit());
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * gp))
+end
+
+@jones function gmint_reactant_wbc()
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(
+            ScanSeg(); Ti = WrappedBrownian(τ = VLBIInverseGamma(3.0, 6.0)),
+            init = UniformInit(), param = Centered()
+        );
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * gp))
+end
+
+@jones function gmint_reactant_wbe()
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(
+            ScanSeg(); Ti = WrappedBrownian(τ = VLBIInverseGamma(3.0, 6.0)),
+            init = UniformInit(), param = AngleEmbedded()
+        );
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * gp))
+end
+
+@jones function gmint_reactant_wou()
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(
+            ScanSeg(); Ti = WrappedOrnsteinUhlenbeck(σ = VLBIExponential(0.3), τ = VLBIInverseGamma(3.0, 6.0))
+        );
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * gp))
+end
+
 @testset "GaussMarkov priors under Reactant" begin
     using Enzyme
 
@@ -468,82 +527,10 @@ end
     g = spatialgrid(μas2rad(150.0), μas2rad(150.0), 12, 12)
     skym = SkyModel(test_model, test_prior(), g)
 
-    @instrument function gmint_reactant()
-        return @jones begin
-            lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = VLBIExponential(0.1), τ = VLBIExponential(2.0))))
-            gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = VLBIInverseGamma(3.0, 6.0))); refant = SensitiveReference(0.0))
-            return Jones(exp(complex(lg, gp)))
-        end
-    end
-
-    @instrument function gmint_reactant_bm()
-        return @jones begin
-            lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = BrownianMotion(D = VLBIExponential(0.1)), init = FixedInit(0.0)))
-            return Jones(exp(lg))
-        end
-    end
-
     # SM keeps a single time stamp, so its own `FixedInit` chain has no free point.
-    @instrument function gmint_reactant_bm_nofree()
-        return @jones begin
-            lg ~ ArrayPrior(
-                GaussMarkovStationPrior(ScanSeg(); Ti = BrownianMotion(D = VLBIExponential(0.1)), init = FixedInit(0.0));
-                SM = GaussMarkovStationPrior(ScanSeg(); Ti = BrownianMotion(D = VLBIUniform(0.0, 0.5)), init = FixedInit(0.0))
-            )
-            return Jones(exp(lg))
-        end
-    end
     rows = datarows(vis)
     tsm = minimum(r.Ti for r in rows if :SM in r.stations)
     vis_sm1 = flag(vis, map(r -> :SM in r.stations && r.Ti != tsm, rows))
-
-    @instrument function gmint_reactant_wb()
-        return @jones begin
-            gp ~ ArrayPrior(
-                GaussMarkovStationPrior(ScanSeg(); Ti = WrappedBrownian(τ = VLBIInverseGamma(3.0, 6.0)), init = UniformInit());
-                refant = SensitiveReference(0.0)
-            )
-            return Jones(exp(1im * gp))
-        end
-    end
-
-    @instrument function gmint_reactant_wbc()
-        return @jones begin
-            gp ~ ArrayPrior(
-                GaussMarkovStationPrior(
-                    ScanSeg(); Ti = WrappedBrownian(τ = VLBIInverseGamma(3.0, 6.0)),
-                    init = UniformInit(), param = Centered()
-                );
-                refant = SensitiveReference(0.0)
-            )
-            return Jones(exp(1im * gp))
-        end
-    end
-
-    @instrument function gmint_reactant_wbe()
-        return @jones begin
-            gp ~ ArrayPrior(
-                GaussMarkovStationPrior(
-                    ScanSeg(); Ti = WrappedBrownian(τ = VLBIInverseGamma(3.0, 6.0)),
-                    init = UniformInit(), param = AngleEmbedded()
-                );
-                refant = SensitiveReference(0.0)
-            )
-            return Jones(exp(1im * gp))
-        end
-    end
-
-    @instrument function gmint_reactant_wou()
-        return @jones begin
-            gp ~ ArrayPrior(
-                GaussMarkovStationPrior(
-                    ScanSeg(); Ti = WrappedOrnsteinUhlenbeck(σ = VLBIExponential(0.3), τ = VLBIInverseGamma(3.0, 6.0))
-                );
-                refant = SensitiveReference(0.0)
-            )
-            return Jones(exp(1im * gp))
-        end
-    end
 
     fgrad(x, tp) = Enzyme.gradient(
         Enzyme.set_runtime_activity(Enzyme.Reverse), Const(Base.Fix1(logdensityof, tp)), x
@@ -575,29 +562,29 @@ end
     end
 
     @testset "OrnsteinUhlenbeck" begin
-        check_matches_cpu(gmint_reactant())
+        check_matches_cpu(InstrumentModel(gmint_reactant()))
     end
     @testset "BrownianMotion FixedInit" begin
-        check_matches_cpu(gmint_reactant_bm())
+        check_matches_cpu(InstrumentModel(gmint_reactant_bm()))
     end
     @testset "BrownianMotion FixedInit, a unit with no free points" begin
-        lg = VLBIPosterior(vis_sm1; sky = skym, instrument = gmint_reactant_bm_nofree(), admode = nothing).prior.instrument.lg
+        lg = VLBIPosterior(vis_sm1; sky = skym, instrument = InstrumentModel(gmint_reactant_bm_nofree()), admode = nothing).prior.instrument.lg
         @test any(u -> VLBIInstrumentModels._nfree(u) == 0, VLBIInstrumentModels.chaingroups(lg.dists))
     end
     @testset "BrownianMotion FixedInit, a station in one scan ($(Comrade._space_name(space)))" for space in (nothing, Comrade.PT.StdNormal())
-        check_matches_cpu(gmint_reactant_bm_nofree(); data = vis_sm1, space)
+        check_matches_cpu(InstrumentModel(gmint_reactant_bm_nofree()); data = vis_sm1, space)
     end
     @testset "WrappedBrownian UniformInit refant (non-centered default)" begin
-        check_matches_cpu(gmint_reactant_wb())
+        check_matches_cpu(InstrumentModel(gmint_reactant_wb()))
     end
     @testset "WrappedBrownian centered" begin
-        check_matches_cpu(gmint_reactant_wbc())
+        check_matches_cpu(InstrumentModel(gmint_reactant_wbc()))
     end
     @testset "WrappedBrownian angle embedding" begin
-        check_matches_cpu(gmint_reactant_wbe())
+        check_matches_cpu(InstrumentModel(gmint_reactant_wbe()))
     end
     @testset "WrappedOrnsteinUhlenbeck StationaryInit refant (centered default)" begin
-        check_matches_cpu(gmint_reactant_wou())
+        check_matches_cpu(InstrumentModel(gmint_reactant_wou()))
     end
 end
 

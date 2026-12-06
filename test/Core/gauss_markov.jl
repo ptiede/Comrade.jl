@@ -17,6 +17,153 @@ function _gm_test_sky()
     return SkyModel(tm, prior, g)
 end
 
+@jones function gmint_fitted()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0))))
+    gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = InverseGamma(3.0, 6.0))); refant = SensitiveReference(0.0))
+    return Jones(exp(complex(lg, gp)))
+end
+
+@jones function gmint_fixed()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 0.1, τ = 2.0)))
+    gp ~ ArrayPrior(IIDStationPrior(ScanSeg(), DiagonalVonMises(0.0, inv(π^2))); refant = SensitiveReference(0.0))
+    return Jones(exp(complex(lg, gp)))
+end
+
+@jones function gmint_iidover()
+    lg ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = 2.0));
+        LM = IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 1.0))
+    )
+    return Jones(exp(lg))
+end
+
+@jones function gmint_gmover()
+    lg ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0)));
+        LM = GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(1.0), τ = 2.0))
+    )
+    return Jones(exp(lg))
+end
+
+@jones function gmint_iidrefover()
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = 1.0));
+        AA = IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 1.0)),
+        refant = SingleReference(:AA, 0.0)
+    )
+    return Jones(exp(1im * gp))
+end
+
+@jones function gmint_fixref()
+    gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = 1.0)); refant = SensitiveReference(0.0))
+    return Jones(exp(1im * gp))
+end
+
+@jones function gmint_boundover()
+    lg ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = 2.0));
+        LM = IIDStationPrior(ScanSeg(), VLBIUniform(-1.0, 1.0))
+    )
+    return Jones(exp(lg))
+end
+
+@jones function gmint_centered()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0)), centered = true))
+    return Jones(exp(lg))
+end
+
+@jones function gmint_rec()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.3), τ = Exponential(2.0))))
+    return Jones(exp(lg))
+end
+
+@jones function gmint_anch()
+    gp0 ~ ArrayPrior(IIDStationPrior(TrackSeg(), DiagonalVonMises(0.0, inv(π^2))))
+    dgp ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 1.0, τ = InverseGamma(3.0, 3.0)), init = FixedInit(0.0));
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * (gp0 + dgp)))
+end
+
+@jones function gmint_anchonly()
+    dgp ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 1.0, τ = InverseGamma(3.0, 3.0)), init = FixedInit(0.0));
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * dgp))
+end
+
+@jones function gmint_anchcent()
+    dgp ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 1.0, τ = InverseGamma(3.0, 3.0)), init = FixedInit(0.0), centered = true);
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * dgp))
+end
+
+@jones function gmint_fixval()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 0.5, τ = 2.0), init = FixedInit(0.3)))
+    return Jones(exp(lg))
+end
+
+@jones function gmint_conflict()
+    gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = 1.0), init = FixedInit(0.3)); refant = SensitiveReference(0.0))
+    return Jones(exp(1im * gp))
+end
+
+@jones function gmint_agree()
+    gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = 1.0), init = FixedInit(0.0)); refant = SensitiveReference(0.0))
+    return Jones(exp(1im * gp))
+end
+
+@jones function gmint_ginit()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = 2.0), init = GaussianInit(0.0, 1.0)))
+    return Jones(exp(lg))
+end
+
+@jones function gmint_bm()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = BrownianMotion(D = Exponential(0.1)), init = FixedInit(0.0)))
+    return Jones(exp(lg))
+end
+
+@jones function gmint_wb()
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = WrappedBrownian(τ = InverseGamma(3.0, 6.0)), init = UniformInit());
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * gp))
+end
+
+@jones function gmint_wbe()
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = WrappedBrownian(τ = InverseGamma(3.0, 6.0)), init = UniformInit(), param = AngleEmbedded());
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * gp))
+end
+
+@jones function gmint_wou()
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(
+            ScanSeg(); Ti = WrappedOrnsteinUhlenbeck(σ = Exponential(0.3), τ = InverseGamma(3.0, 6.0))
+        );
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * gp))
+end
+
+@jones function gmint_woue()
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(
+            ScanSeg(); Ti = WrappedOrnsteinUhlenbeck(σ = 0.3, τ = InverseGamma(3.0, 6.0)),
+            param = AngleEmbedded()
+        );
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(1im * gp))
+end
+
 @testset "GaussMarkov instrument priors" begin
     rng = Random.Xoshiro(42)
 
@@ -24,16 +171,8 @@ end
     dvis = _gm_test_data()
     skym = _gm_test_sky()
 
-    @instrument function gmint_fitted()
-        return @jones begin
-            lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0))))
-            gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = InverseGamma(3.0, 6.0))); refant = SensitiveReference(0.0))
-            return Jones(exp(complex(lg, gp)))
-        end
-    end
-
     @testset "posterior with fitted hyperparameters" begin
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_fitted(), admode = set_runtime_activity(Enzyme.Reverse))
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_fitted()), admode = set_runtime_activity(Enzyme.Reverse))
         s = prior_sample(rng, post)
         @test s.instrument.lg isa NamedTuple{(:params, :hyperparams)}
         @test s.instrument.lg.params isa Comrade.StationArray
@@ -86,7 +225,7 @@ end
     @testset "hierarchical PosteriorSamples postprocessing" begin
         # `(params, hyperparams)` samples pass through PosteriorSamples, `rmap`, `caltable`,
         # and `stationparams`
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_fitted())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_fitted()))
         samples = [prior_sample(rng, post) for _ in 1:20]
         chain = Comrade.PosteriorSamples(samples, nothing; metadata = Dict(:sampler => :prior))
         @test length(Comrade.postsamples(chain)) == 20
@@ -132,20 +271,13 @@ end
         @test VLBIInstrumentModels._working_type(
             (a = GaussMarkovStationPrior(ScanSeg(); Ti = Comrade.OrnsteinUhlenbeck(σ = 0.1f0, τ = 2.0f0, μ = 0.0f0), init = FixedInit(0.0)),)
         ) === Float64
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_fitted())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_fitted()))
         @test eltype(post.prior.instrument.lg) === Float64
         @test eltype(parent(prior_sample(rng, post).instrument.lg.params)) === Float64
     end
 
     @testset "fixed hyperparameters degrade to plain prior" begin
-        @instrument function gmint_fixed()
-            return @jones begin
-                lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 0.1, τ = 2.0)))
-                gp ~ ArrayPrior(IIDStationPrior(ScanSeg(), DiagonalVonMises(0.0, inv(π^2))); refant = SensitiveReference(0.0))
-                return Jones(exp(complex(lg, gp)))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_fixed())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_fixed()))
         s = prior_sample(rng, post)
         @test s.instrument.lg isa Comrade.StationArray
         @test isfinite(logdensityof(post, s))
@@ -156,16 +288,7 @@ end
 
     @testset "station overrides" begin
         # IID override under a GaussMarkov default
-        @instrument function gmint_iidover()
-            return @jones begin
-                lg ~ ArrayPrior(
-                    GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = 2.0));
-                    LM = IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 1.0))
-                )
-                return Jones(exp(lg))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_iidover())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_iidover()))
         s = prior_sample(rng, post)
         # the IID-override station carries no hyperparameters; the GM stations each get their own
         @test :LM ∉ keys(s.instrument.lg.hyperparams)
@@ -175,16 +298,7 @@ end
         @test isfinite(logdensityof(tp, prior_sample(rng, tp)))
 
         # GaussMarkov override with its own fitted hyperparameters, nested under the station
-        @instrument function gmint_gmover()
-            return @jones begin
-                lg ~ ArrayPrior(
-                    GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0)));
-                    LM = GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(1.0), τ = 2.0))
-                )
-                return Jones(exp(lg))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_gmover())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_gmover()))
         s = prior_sample(rng, post)
         @test keys(s.instrument.lg.hyperparams) == Tuple(Comrade.stations(dvis))
         @test keys(s.instrument.lg.hyperparams.AA) == (:σ, :τ)
@@ -196,17 +310,7 @@ end
 
         # an IID override on the reference station has every point fixed, so its chain term
         # is an empty sum
-        @instrument function gmint_iidrefover()
-            return @jones begin
-                gp ~ ArrayPrior(
-                    GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = 1.0));
-                    AA = IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 1.0)),
-                    refant = SingleReference(:AA, 0.0)
-                )
-                return Jones(exp(1im * gp))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_iidrefover())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_iidrefover()))
         s = prior_sample(rng, post)
         @test isfinite(logdensityof(post, s))
         tp = asflat(post)
@@ -216,7 +320,7 @@ end
     @testset "whitened flat density identity" begin
         # Under whitening the flat prior is standard normal in z: changing only z shifts
         # the flat log density by −Δ‖z‖²/2. This checks the coloring map and its Jacobian.
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_fitted())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_fitted()))
         nstation = length(Comrade.stations(dvis))
         for (name, nhp) in ((:lg, 2nstation), (:gp, nstation))  # number of hyperparameter coordinates
             obsprior = getproperty(post.prior.instrument, name)
@@ -237,13 +341,7 @@ end
     @testset "cube pushforward matches flat pushforward (fixed hp)" begin
         # For a pure-Markov whitened prior with fixed hyperparameters the cube transport
         # at latents u must coincide with the flat transport at z = Φ⁻¹(u) coordinatewise.
-        @instrument function gmint_fixref()
-            return @jones begin
-                gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = 1.0)); refant = SensitiveReference(0.0))
-                return Jones(exp(1im * gp))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_fixref())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_fixref()))
         op = post.prior.instrument.gp
         nf = Comrade.transport_node(op, Comrade.TVFlat())
         nc = Comrade.transport_node(op, Comrade.StdUniform())
@@ -261,7 +359,7 @@ end
     end
 
     @testset "hierarchical cube pushforward moments" begin
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_fitted())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_fitted()))
         obsprior = post.prior.instrument.lg
         nc = Comrade.transport_node(obsprior, Comrade.StdUniform())
         N = 5000
@@ -277,16 +375,7 @@ end
 
     @testset "bounded IID override under GM default" begin
         # IID overrides use their own transform, which keeps bounded supports bounded
-        @instrument function gmint_boundover()
-            return @jones begin
-                lg ~ ArrayPrior(
-                    GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = 2.0));
-                    LM = IIDStationPrior(ScanSeg(), VLBIUniform(-1.0, 1.0))
-                )
-                return Jones(exp(lg))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_boundover())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_boundover()))
         tp = asflat(post)
         for _ in 1:5
             # Far out (3σ in every latent) a hyperparameter can overflow the gains, so the
@@ -302,13 +391,7 @@ end
     end
 
     @testset "centered option" begin
-        @instrument function gmint_centered()
-            return @jones begin
-                lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0)), centered = true))
-                return Jones(exp(lg))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_centered())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_centered()))
         s = prior_sample(rng, post)
         @test isfinite(logdensityof(post, s))
         tp = asflat(post)
@@ -325,13 +408,7 @@ end
         # on the true gains peaks near the truth. A joint MAP over gains and hyperparameters
         # is degenerate for a hierarchical model, so it is not a valid check.
         rrng = Random.Xoshiro(7)
-        @instrument function gmint_rec()
-            return @jones begin
-                lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.3), τ = Exponential(2.0))))
-                return Jones(exp(lg))
-            end
-        end
-        post0 = VLBIPosterior(dvis; sky = skym, instrument = gmint_rec())
+        post0 = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_rec()))
         σtrue, τtrue = 0.15, 1.5
         # every station has its own hyperparameters; use the same truth for all of them
         hpof(σ, τ) = station_tuple(dvis, (σ = σ, τ = τ))
@@ -345,7 +422,7 @@ end
         )
         @test isfinite(logdensityof(post0, θtrue))
         obs = simulate_observation(rrng, post0, θtrue)
-        post = VLBIPosterior(obs[1]; sky = skym, instrument = gmint_rec())
+        post = VLBIPosterior(obs[1]; sky = skym, instrument = InstrumentModel(gmint_rec()))
         condld(σ, τ) = logdensityof(
             post,
             (sky = θtrue.sky, instrument = (lg = (params = gtruth, hyperparams = hpof(σ, τ)),))
@@ -361,17 +438,7 @@ end
     @testset "FixedInit chains" begin
         # FixedInit(0.0) fixes every station's chain to zero at its first time, removing the
         # level degeneracy with a separate circular offset term
-        @instrument function gmint_anch()
-            return @jones begin
-                gp0 ~ ArrayPrior(IIDStationPrior(TrackSeg(), DiagonalVonMises(0.0, inv(π^2))))
-                dgp ~ ArrayPrior(
-                    GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 1.0, τ = InverseGamma(3.0, 3.0)), init = FixedInit(0.0));
-                    refant = SensitiveReference(0.0)
-                )
-                return Jones(exp(1im * (gp0 + dgp)))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_anch())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_anch()))
         s = prior_sample(rng, post)
         chinds = VLBIInstrumentModels.lookup(post.prior.instrument.dgp.stationmap)
         # every station's first point is exactly zero, in rand and through the transform
@@ -386,16 +453,7 @@ end
 
         # ascube works for FixedInit chains (checked without the circular offset term,
         # which refuses Std transports)
-        @instrument function gmint_anchonly()
-            return @jones begin
-                dgp ~ ArrayPrior(
-                    GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 1.0, τ = InverseGamma(3.0, 3.0)), init = FixedInit(0.0));
-                    refant = SensitiveReference(0.0)
-                )
-                return Jones(exp(1im * dgp))
-            end
-        end
-        postc = VLBIPosterior(dvis; sky = skym, instrument = gmint_anchonly())
+        postc = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_anchonly()))
         tpc = ascube(postc)
         xc = prior_sample(rng, tpc)
         @test isfinite(logdensityof(tpc, xc))
@@ -403,16 +461,7 @@ end
         @test Comrade.inverse(tpc, yc) ≈ xc
 
         # FixedInit + centered + fitted hyperparameters
-        @instrument function gmint_anchcent()
-            return @jones begin
-                dgp ~ ArrayPrior(
-                    GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 1.0, τ = InverseGamma(3.0, 3.0)), init = FixedInit(0.0), centered = true);
-                    refant = SensitiveReference(0.0)
-                )
-                return Jones(exp(1im * dgp))
-            end
-        end
-        postcc = VLBIPosterior(dvis; sky = skym, instrument = gmint_anchcent())
+        postcc = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_anchcent()))
         scc = prior_sample(rng, postcc)
         chindscc = VLBIInstrumentModels.lookup(postcc.prior.instrument.dgp.stationmap)
         @test all(inds -> iszero(parent(scc.instrument.dgp.params)[first(inds)]), chindscc)
@@ -426,13 +475,7 @@ end
 
     @testset "FixedInit value and refant conflict" begin
         # a nonzero init value propagates exactly through rand and the transform
-        @instrument function gmint_fixval()
-            return @jones begin
-                lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 0.5, τ = 2.0), init = FixedInit(0.3)))
-                return Jones(exp(lg))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_fixval())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_fixval()))
         s = prior_sample(rng, post)
         chinds = VLBIInstrumentModels.lookup(post.prior.instrument.lg.stationmap)
         @test all(inds -> parent(s.instrument.lg)[first(inds)] == 0.3, chinds)
@@ -442,34 +485,16 @@ end
         @test all(inds -> parent(y.instrument.lg)[first(inds)] == 0.3, chinds)
 
         # a reference value that disagrees with FixedInit at the first point is an error
-        @instrument function gmint_conflict()
-            return @jones begin
-                gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = 1.0), init = FixedInit(0.3)); refant = SensitiveReference(0.0))
-                return Jones(exp(1im * gp))
-            end
-        end
-        @test_throws ArgumentError VLBIPosterior(dvis; sky = skym, instrument = gmint_conflict())
+        @test_throws ArgumentError VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_conflict()))
 
         # agreeing values compose: the reference chain's first point is fixed by both
-        @instrument function gmint_agree()
-            return @jones begin
-                gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 2.0, τ = 1.0), init = FixedInit(0.0)); refant = SensitiveReference(0.0))
-                return Jones(exp(1im * gp))
-            end
-        end
-        post2 = VLBIPosterior(dvis; sky = skym, instrument = gmint_agree())
+        post2 = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_agree()))
         @test isfinite(logdensityof(post2, prior_sample(rng, post2)))
     end
 
     @testset "GaussianInit posterior" begin
         # wide explicit start together with a fitted hyperparameter
-        @instrument function gmint_ginit()
-            return @jones begin
-                lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = 2.0), init = GaussianInit(0.0, 1.0)))
-                return Jones(exp(lg))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_ginit())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_ginit()))
         s = prior_sample(rng, post)
         @test isfinite(logdensityof(post, s))
         tp = asflat(post)
@@ -486,13 +511,7 @@ end
 
     @testset "BrownianMotion posterior" begin
         # random-walk drift from a fixed start with a fitted diffusion coefficient
-        @instrument function gmint_bm()
-            return @jones begin
-                lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = BrownianMotion(D = Exponential(0.1)), init = FixedInit(0.0)))
-                return Jones(exp(lg))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_bm())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_bm()))
         s = prior_sample(rng, post)
         chinds = VLBIInstrumentModels.lookup(post.prior.instrument.lg.stationmap)
         @test all(inds -> iszero(parent(s.instrument.lg.params)[first(inds)]), chinds)
@@ -520,16 +539,7 @@ end
     @testset "WrappedBrownian phase posterior" begin
         # a circular phase prior; UniformInit covers the per-track offset, so no separate
         # offset term is needed
-        @instrument function gmint_wb()
-            return @jones begin
-                gp ~ ArrayPrior(
-                    GaussMarkovStationPrior(ScanSeg(); Ti = WrappedBrownian(τ = InverseGamma(3.0, 6.0)), init = UniformInit());
-                    refant = SensitiveReference(0.0)
-                )
-                return Jones(exp(1im * gp))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_wb())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_wb()))
         s = prior_sample(rng, post)
         @test all(h -> keys(h) == (:τ,), values(s.instrument.gp.hyperparams))
         @test isfinite(logdensityof(post, s))
@@ -585,16 +595,7 @@ end
         end
 
         @testset "angle-embedding option" begin
-            @instrument function gmint_wbe()
-                return @jones begin
-                    gp ~ ArrayPrior(
-                        GaussMarkovStationPrior(ScanSeg(); Ti = WrappedBrownian(τ = InverseGamma(3.0, 6.0)), init = UniformInit(), param = AngleEmbedded());
-                        refant = SensitiveReference(0.0)
-                    )
-                    return Jones(exp(1im * gp))
-                end
-            end
-            poste = VLBIPosterior(dvis; sky = skym, instrument = gmint_wbe())
+            poste = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_wbe()))
             se = prior_sample(rng, poste)
             @test isfinite(logdensityof(poste, se))
             tpe = asflat(poste)
@@ -620,18 +621,7 @@ end
 
     @testset "WrappedOrnsteinUhlenbeck ratio-phase posterior" begin
         # a mean-reverting circular process: σ bounds how far the phase strays from its mean
-        @instrument function gmint_wou()
-            return @jones begin
-                gp ~ ArrayPrior(
-                    GaussMarkovStationPrior(
-                        ScanSeg(); Ti = WrappedOrnsteinUhlenbeck(σ = Exponential(0.3), τ = InverseGamma(3.0, 6.0))
-                    );
-                    refant = SensitiveReference(0.0)
-                )
-                return Jones(exp(1im * gp))
-            end
-        end
-        post = VLBIPosterior(dvis; sky = skym, instrument = gmint_wou())
+        post = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_wou()))
         s = prior_sample(rng, post)
         @test all(h -> keys(h) == (:σ, :τ), values(s.instrument.gp.hyperparams))
         @test isfinite(logdensityof(post, s))
@@ -678,19 +668,7 @@ end
         end
 
         @testset "angle-embedding option" begin
-            @instrument function gmint_woue()
-                return @jones begin
-                    gp ~ ArrayPrior(
-                        GaussMarkovStationPrior(
-                            ScanSeg(); Ti = WrappedOrnsteinUhlenbeck(σ = 0.3, τ = InverseGamma(3.0, 6.0)),
-                            param = AngleEmbedded()
-                        );
-                        refant = SensitiveReference(0.0)
-                    )
-                    return Jones(exp(1im * gp))
-                end
-            end
-            poste = VLBIPosterior(dvis; sky = skym, instrument = gmint_woue())
+            poste = VLBIPosterior(dvis; sky = skym, instrument = InstrumentModel(gmint_woue()))
             se = prior_sample(rng, poste)
             @test isfinite(logdensityof(poste, se))
             tpe = asflat(poste)

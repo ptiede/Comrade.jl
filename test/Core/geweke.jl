@@ -28,27 +28,23 @@ Comrade.likelihood_invariant(w::_Drift) = Comrade.likelihood_invariant(w.move)
 Comrade.propose(w::_Drift, x, u, ctx) = Comrade.propose(w.move, x, u + w.δ, ctx)
 
 # A wide phase chain, so that its 2π sheet moves are accepted often enough to test.
-@instrument function _geweke_instrument()
-    return @jones begin
-        lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0))))
-        gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 4.0, τ = 2.0)); refant = SensitiveReference(0.0))
-        return Jones(exp(complex(lg, gp)))
-    end
+@jones function _geweke_instrument()
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0))))
+    gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 4.0, τ = 2.0)); refant = SensitiveReference(0.0))
+    return Jones(exp(complex(lg, gp)))
 end
 
 # A phase chain with fitted hyperparameters, referenced to the most sensitive station. The τ prior spans
 # correlation times both shorter and longer than the scan gaps.
-@instrument function _geweke_sefd_instrument()
-    return @jones begin
-        gp ~ ArrayPrior(
-            GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(1.0), τ = Dists.LogNormal(log(0.02), 1.0)));
-            refant = SensitiveReference(0.0)
-        )
-        return Jones(exp(complex(0.0, gp)))
-    end
+@jones function _geweke_sefd_instrument()
+    gp ~ ArrayPrior(
+        GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(1.0), τ = Dists.LogNormal(log(0.02), 1.0)));
+        refant = SensitiveReference(0.0)
+    )
+    return Jones(exp(complex(0.0, gp)))
 end
 
-_noisier(t, k) = VLBIInstrumentModels._withweights(t, baseimage(weight(t)) ./ k^2)
+_noisier(t, k) = Comrade.setproperties(t, (; weight = weight(t) ./ k^2))
 
 # Every statistic is under the critical value and every move was accepted at least sometimes.
 _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accept)
@@ -91,7 +87,7 @@ const _FULL_GEWEKE = get(ENV, "COMRADE_TEST_GEWEKE", "0") == "1"
         @test_throws "does not leave the posterior invariant" check_move(_Drift(rw(false), 0.05), post, θs; space, rng, rtol = Inf, full...)
     end
 
-    post = VLBIPosterior(_moves_gm_data(); sky = _moves_gm_sky(), instrument = _geweke_instrument())
+    post = VLBIPosterior(_moves_gm_data(); sky = _moves_gm_sky(), instrument = InstrumentModel(_geweke_instrument()))
     rng = Random.Xoshiro(43)
     θs = [prior_sample(rng, post) for _ in 1:2]
     @testset "chain moves: $(Comrade._space_name(space))" for space in spaces
@@ -123,7 +119,7 @@ const _FULL_GEWEKE = get(ENV, "COMRADE_TEST_GEWEKE", "0") == "1"
     hm = chain_hyper_moves(vs, (:instrument, :lg))
     @test_throws "ngeweke must be positive" check_moveset(MoveSet(post, (fgs,); space = sp); ngeweke = 0)
 
-    rpost = VLBIPosterior(_moves_gm_data(); sky = _moves_gm_sky(), instrument = _geweke_sefd_instrument())
+    rpost = VLBIPosterior(_moves_gm_data(); sky = _moves_gm_sky(), instrument = InstrumentModel(_geweke_sefd_instrument()))
     rview = CoordinateView(rpost, sp)
     rθs = [prior_sample(rng, rpost) for _ in 1:2]
     @testset "sensitivity-referenced chain: $(Comrade.move_name(m))" for m in chain_hyper_moves(rview, (:instrument, :gp))

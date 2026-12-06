@@ -81,14 +81,12 @@ skyms = (; TARGET = ring(grid), CAL = gaussian(grid));
 # measured, so `SensitiveReference` fixes the phase of one station in each scan to zero: the
 # one with the largest total data weight. In scans that ALMA (AA) missed it picks another
 # station.
-@instrument function gains()
-    return @jones begin
-        lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)); LM = IIDStationPrior(ScanSeg(), Normal(0.0, 0.5)))
-        gp ~ ArrayPrior(IIDStationPrior(ScanSeg(), DiagonalVonMises(0.0, inv(π^2))); refant = SensitiveReference(0.0))
-        return Jones(exp(complex(lg, gp)))
-    end
+@jones function gainterm()
+    lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), Normal(0.0, 0.1)); LM = IIDStationPrior(ScanSeg(), Normal(0.0, 0.5)))
+    gp ~ ArrayPrior(IIDStationPrior(ScanSeg(), DiagonalVonMises(0.0, inv(π^2))); refant = SensitiveReference(0.0))
+    return Jones(exp(complex(lg, gp)))
 end
-intmodel = gains();
+intmodel = InstrumentModel(gainterm());
 
 # A posterior of several fields takes a `NamedTuple` of tables and a `NamedTuple` of sky models
 # with the same keys. The instrument is bound to every field at once: the two fields share

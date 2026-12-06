@@ -151,19 +151,18 @@ using VLBIImagePriors
     end
 end
 
-@testset "@instrument and @sky bodies" begin
+@jones function tilde_op()
+    lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 0.1)))
+    bits = ~0x0f                       # bitwise NOT, not a prior
+    scale = float(bits & 0x01)
+    return Jones(exp(lg) * (1.0 + 0.0 * scale))
+end
+
+@testset "@jones and @sky bodies" begin
     @testset "`~` as an operator inside a body is not a misplaced prior" begin
         # `~` used as an ordinary (unary) operator in a body statement must not be misdetected as
         # a stray prior tilde — only the binary `lhs ~ rhs` form is a prior.
-        @instrument function tilde_op(; refbasis = CirBasis())
-            return @jones begin
-                lg ~ ArrayPrior(IIDStationPrior(ScanSeg(), VLBIGaussian(0.0, 0.1)))
-                bits = ~0x0f                       # bitwise NOT, not a prior
-                scale = float(bits & 0x01)
-                return Jones(exp(lg) * (1.0 + 0.0 * scale))
-            end
-        end
-        @test tilde_op() isa InstrumentModel
+        @test InstrumentModel(tilde_op(); refbasis = CirBasis()) isa InstrumentModel
 
         # Same for `@sky`: a body statement using `~` must be accepted.
         g = spatialgrid(μas2rad(150.0), μas2rad(150.0), 32, 32)
