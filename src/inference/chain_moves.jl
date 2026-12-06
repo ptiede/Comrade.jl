@@ -152,10 +152,10 @@ the likelihood, stay the same. The log-determinant
 `log p(g | h′) − log p(g | h) + (‖z′‖² − ‖z‖²)/2` makes the acceptance that of the
 hyperparameter given the chain values.
 """
-struct ChainHyperMove{P <: Tuple, S, L} <: AbstractMove
+struct ChainHyperMove{P <: Tuple, K <: AbstractVector, S, L} <: AbstractMove
     name::String
     path::P
-    stations::Vector{Symbol}
+    stations::K
     hcoords::Vector{Int}
     innovations::Vector{Vector{Int}}
     specs::S
@@ -204,7 +204,9 @@ _chain_block_dim(::WhitenedHierarchicalTransform, c) = _flat_dim(c)
     chain_hyper_moves(view::CoordinateView, path) -> Vector{ChainHyperMove}
 
 One [`ChainHyperMove`](@ref) per fitted hyperparameter field of the Gauss–Markov chain term at
-`path` (e.g. `(:instrument, :lg1)`), named `"chain_hyper[term.field]"`.
+`path` (e.g. `(:instrument, :lg1)`), named `"chain_hyper[term.field]"`. The move has one
+component per station, or per station and frequency range of a [`ByFrequency`](@ref) prior,
+labeled `(:AA, k)` for range `k`.
 
 Throws if `path` is not a chain term with fitted hyperparameters, or if a station's chain is
 grouped or wrapped non-centered: the move needs the chain density of each station.
@@ -224,7 +226,7 @@ function chain_hyper_moves(view::CoordinateView, path::Tuple)
         x1 = copy(x0)
         x1[j] += 0.1
         h1 = value(view, x1, path).hyperparams
-        moved = [(s, f) for s in keys(h0) for f in keys(h0[s]) if h1[s][f] != h0[s][f]]
+        moved = [(k, f) for (k, f) in _hyperleaves(h0) if hyperof(h1, k)[f] != hyperof(h0, k)[f]]
         length(moved) == 1 || error(
             "latent coordinate $j of $path moves the hyperparameters $moved; each " *
                 "coordinate must move exactly one"
@@ -236,11 +238,11 @@ function chain_hyper_moves(view::CoordinateView, path::Tuple)
     tag = path[end]
     return map(unique(last.(labels))) do f
         idx = findall(l -> last(l) == f, labels)
-        stations = first.(labels[idx])
+        hkeys = first.(labels[idx])
         hcoords = collect(r[idx])
-        ix = map(s -> [i for (i, c) in pairs(chains) if c isa MarkovChains && c.stations === Val((s,))], stations)
+        ix = map(k -> [i for (i, c) in pairs(chains) if c isa MarkovChains && c.stations === Val((k,))], hkeys)
         specs = map(i -> chains[i], ix)
-        for (s, sp) in zip(stations, specs)
+        for (s, sp) in zip(hkeys, specs)
             isempty(sp) && throw(
                 ArgumentError(
                     "station $s of $path has no per-station chain whose density chain_hyper_moves can " *
@@ -255,6 +257,12 @@ function chain_hyper_moves(view::CoordinateView, path::Tuple)
             )
         end
         innovations = map(i -> reduce(vcat, blocks[i]; init = Int[]), ix)
-        return ChainHyperMove("chain_hyper[$tag.$f]", path, stations, hcoords, innovations, specs, space(view))
+        return ChainHyperMove("chain_hyper[$tag.$f]", path, hkeys, hcoords, innovations, specs, space(view))
     end
 end
+
+# The (key, field) pairs of the fitted hyperparameters `h`: the key is the station, or the
+# station and the range index of a `ByFrequency` prior.
+_hyperleaves(h) = [(k, f) for s in keys(h) for (k, v) in _keyedhyper(s, h[s]) for f in keys(v)]
+_keyedhyper(s, v::NamedTuple) = ((s, v),)
+_keyedhyper(s, v::Tuple) = (((s, i), v[i]) for i in eachindex(v))

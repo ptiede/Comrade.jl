@@ -48,7 +48,7 @@ using VLBIInstrumentModels: AbstractInstrumentModel, IdealInstrumentModel, Field
     _observedvalues, _storage, _withmodel,
     _kwname, _scan_used_names, _split_tildes,
     WhitenedHierarchicalTransform, StdWhitenedHierarchicalTransform,
-    MarkovChains, chain_term, _flat_dim, _fused_flat, _std_dim
+    MarkovChains, chain_term, hyperof, _flat_dim, _fused_flat, _std_dim
 
 using ComradeBase: AbstractRectiGrid, AbstractDomain, AbstractModel
 

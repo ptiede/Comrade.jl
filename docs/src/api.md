@@ -104,6 +104,7 @@ Comrade.stationparams
 Comrade.stations(::Comrade.CalTable)
 Comrade.IIDStationPrior
 Comrade.GaussMarkovStationPrior
+Comrade.ByFrequency
 Comrade.Centered
 Comrade.NonCentered
 Comrade.AngleEmbedded

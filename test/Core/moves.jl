@@ -142,6 +142,15 @@ end
     gp ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = WrappedOrnsteinUhlenbeck(σ = 0.5, τ = 2.0)); refant = SensitiveReference(0.0))
     return Jones(exp(complex(0.0, gp)))
 end
+@jones function _moves_band_instrument(; lo, hi)
+    lg ~ ArrayPrior(
+        ByFrequency(
+            lo => GaussMarkovStationPrior(ScanSeg() ⊗ ChannelSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = 2.0)),
+            hi => GaussMarkovStationPrior(ScanSeg() ⊗ ChannelSeg(); Ti = OrnsteinUhlenbeck(σ = 0.1, τ = Exponential(2.0))),
+        )
+    )
+    return Jones(exp(lg))
+end
 
 # `move` without its `likelihood_invariant` flag.
 struct _NotInvariant{M} <: Comrade.AbstractMove
@@ -328,5 +337,24 @@ end
 
         lgonly = CompensatedMove("lg_only", view, (:sky, :f1), (:instrument, :lg), (v, x, x′, ctx) -> v; likelihood_invariant = true)
         @test_throws "move lg_only changed the log-likelihood" MoveSet(post, (lgonly,); θ0 = θs[1])
+    end
+end
+
+@testset "chain_hyper_moves with a prior per band" begin
+    t = _moves_gm_data()
+    ν0 = only(info(t).channels.frequency)
+    two = with_channel(t, ν0 / 2)
+    term = _moves_band_instrument(; lo = (0.4 * ν0) .. (0.6 * ν0), hi = (0.9 * ν0) .. (1.1 * ν0))
+    post = VLBIPosterior(two; sky = _moves_gm_sky(), instrument = InstrumentModel(term))
+    rng = Random.Xoshiro(12)
+    θs = [prior_sample(rng, post) for _ in 1:2]
+    @test all(h -> h isa Tuple && keys(h[1]) == (:σ,) && keys(h[2]) == (:τ,), values(θs[1].instrument.lg.hyperparams))
+    hm = chain_hyper_moves(CoordinateView(post), (:instrument, :lg))
+    @test sort(Comrade.move_name.(hm)) == ["chain_hyper[lg.σ]", "chain_hyper[lg.τ]"]
+    σm = only(filter(m -> Comrade.move_name(m) == "chain_hyper[lg.σ]", hm))
+    @test all(k -> k isa Tuple{Symbol, Int} && last(k) == 1, σm.stations)
+    for m in hm
+        r = check_move(m, post, θs; space = nothing, rng, nprior = 0)
+        @test r.logdet < 1.0e-6
     end
 end
