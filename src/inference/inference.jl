@@ -8,10 +8,9 @@ include("stacked_move.jl")
 include("mh_steps.jl")
 include("move_sampler.jl")
 include("chain_moves.jl")
-include("reactant.jl")
 
 
-export MemoryStore, DiskStore, default_disk_callback, load_samples, ReactantNUTS
+export MemoryStore, DiskStore, default_disk_callback, load_samples
 
 """
     MemoryStore
@@ -28,9 +27,7 @@ Default per-batch callback used by [`DiskStore`](@ref). It logs one summary line
 batch just written to disk and returns a small `NamedTuple` (collected into the sampler's
 `sample_history` metadata).
 
-`info` is a `NamedTuple` describing the batch. The fields **guaranteed by every sampler
-backend** (AdvancedHMC's `sample` and `ReactantNUTS`) — i.e. the ones this default callback
-uses — are:
+`info` is a `NamedTuple` describing the batch. The fields this default callback uses are:
 
   - `round::Int`                    : batch index (1-based)
   - `nrounds::Int`                  : total number of batches
@@ -39,13 +36,8 @@ uses — are:
   - `numerical_error::Vector{Bool}` : per-draw divergence flags
   - `params`                        : last draw, as the constrained `(; sky[, instrument])` `NamedTuple`
   - `step_size::Real`               : current leapfrog step size
-  - `extras::NamedTuple`            : backend-specific data — present on every backend, but
-                                      its CONTENTS are NOT guaranteed to match across backends
-
-`info.extras` is where each backend exposes whatever it can cheaply provide (AdvancedHMC's
-`samplerstats`, ReactantNUTS's host-side `MCMCState` view, ...). A callback that reaches into
-`extras` is therefore backend-specific; the fields are documented on the corresponding
-`sample` method (AdvancedHMC's `sample` and `ReactantNUTS`'s `sample`).
+  - `extras::NamedTuple`            : sampler-specific data, documented on AdvancedHMC's
+                                      `sample` method
 
 A custom callback can do anything with `info`, e.g. plot the current draw:
 
@@ -79,9 +71,9 @@ Base.@kwdef struct DiskStore{C}
     """
     stride::Int = 100
     """
-    A callback `info -> ...` run after every batch is written to disk. Shared by the
-    AdvancedHMC and `ReactantNUTS` disk-sampling paths; see [`default_disk_callback`](@ref)
-    for the fields of `info`. The default logs a one-line summary per batch.
+    A callback `info -> ...` run after every batch is written to disk; see
+    [`default_disk_callback`](@ref) for the fields of `info`. The default logs a one-line
+    summary per batch.
     """
     callback::C = default_disk_callback
 end

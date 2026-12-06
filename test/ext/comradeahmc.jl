@@ -61,8 +61,8 @@ using Enzyme
     @test length(load_samples(out_noinit)) == 200
     rm(noinit_dir, recursive = true)
 
-    # The DiskStore callback fires once per batch and receives the unified `info` NamedTuple
-    # (shared with the ReactantNUTS disk path). Check the guaranteed fields are populated.
+    # The DiskStore callback fires once per batch and receives the `info` NamedTuple. Check the
+    # guaranteed fields are populated.
     seen = NamedTuple[]
     cb = info -> begin
         push!(
