@@ -68,7 +68,7 @@ end
 end
 
 @jones function gmint_centered()
-    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0)), centered = true))
+    lg ~ ArrayPrior(GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = Exponential(0.1), τ = Exponential(2.0)), param = Centered()))
     return Jones(exp(lg))
 end
 
@@ -96,7 +96,7 @@ end
 
 @jones function gmint_anchcent()
     dgp ~ ArrayPrior(
-        GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 1.0, τ = InverseGamma(3.0, 3.0)), init = FixedInit(0.0), centered = true);
+        GaussMarkovStationPrior(ScanSeg(); Ti = OrnsteinUhlenbeck(σ = 1.0, τ = InverseGamma(3.0, 3.0)), init = FixedInit(0.0), param = Centered());
         refant = SensitiveReference(0.0)
     )
     return Jones(exp(1im * dgp))

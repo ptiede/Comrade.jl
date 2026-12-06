@@ -134,7 +134,7 @@ skym = sky(grid; ftot = 1.1, mimg, cprior)
 # total data weight. A time stamp at which that station did not observe gets another
 # reference.
 
-# We set `centered = true` for the amplitude chains, which can help with mixing/
+# We use `param = Centered()` for the amplitude chains, which can help with mixing/
 # divergences in HMC sampling when every gain is strongly data-constrained. The wrapped
 # phase chains keep the default [`NonCentered`](@ref) coordinates: each phase's coordinate
 # is its scaled step onto the previous one, so the flat target is `N(0, I)` and the chain's
@@ -146,7 +146,7 @@ skym = sky(grid; ftot = 1.1, mimg, cprior)
 
 # To reduce repetition we define small helpers that build the amplitude and phase
 # processes,
-ou_amp(σ0) = GaussMarkovStationPrior(IntegSeg(); Ti = OrnsteinUhlenbeck(σ = VLBIExponential(σ0), τ = VLBIInverseGamma(1.0, -log(0.1) * 0.1)), centered = true)
+ou_amp(σ0) = GaussMarkovStationPrior(IntegSeg(); Ti = OrnsteinUhlenbeck(σ = VLBIExponential(σ0), τ = VLBIInverseGamma(1.0, -log(0.1) * 0.1)), param = Centered())
 wb_phase(τ0) = GaussMarkovStationPrior(IntegSeg(); Ti = WrappedBrownian(τ = VLBIInverseGamma(1.0, -log(0.1) * τ0)), init = UniformInit())
 
 # Just like the sky model, we define the Jones term with a macro, `@jones`. Its
