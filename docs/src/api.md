@@ -130,8 +130,8 @@ Comrade.BandSeg
 Comrade.ProductSeg
 Comrade.:⊗(::Comrade.VLBIInstrumentModels.TimeSegmentation, ::Comrade.VLBIInstrumentModels.FrequencySegmentation)
 Comrade.bands
-Comrade.VLBIInstrumentModels.timestamps
-Comrade.VLBIInstrumentModels.freqsegments
+Comrade.timesegments
+Comrade.freqsegments
 Comrade.VLBIInstrumentModels.TimeSegmentation
 Comrade.VLBIInstrumentModels.FrequencySegmentation
 Comrade.VLBIInstrumentModels.TimeSegment
@@ -150,6 +150,7 @@ Comrade.IdealInstrumentModel
 Comrade.InstrumentModel
 Comrade.StationArray
 Comrade.stationgrid
+Comrade.VLBIInstrumentModels.epoch
 Comrade.VLBIInstrumentModels.StationLookup
 Comrade.forward_jones
 Comrade.selfcal_phase
