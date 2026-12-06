@@ -1,0 +1,22 @@
+name = "ComradeSamplers"
+uuid = "1418b4b9-0ad6-423c-928a-9ee40387ac95"
+authors = ["Paul Tiede <ptiede91@gmail.com> and contributors"]
+version = "0.1.0"
+
+[weakdeps]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[extensions]
+ComradeSamplersTestExt = "Test"
+
+[compat]
+Random = "1.10"
+Test = "1.10"
+julia = "1.10"
+
+[extras]
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Random", "Test"]
