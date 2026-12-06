@@ -4,6 +4,7 @@ using Adapt
 using AbstractMCMC
 using Accessors: Accessors, @optic, @set, PropertyLens, getproperties, setproperties
 using ArgCheck: @argcheck
+import ComradeSamplers
 import ConstructionBase
 using DensityInterface
 import Distributions as Dists

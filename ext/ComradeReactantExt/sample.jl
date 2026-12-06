@@ -215,26 +215,6 @@ function _run_between_chunks(hook, state, tpost, info, host_rng)
     return state
 end
 
-# `Comrade.MoveSet` on a device position: `sweep_moves` of its entries as one program,
-# compiled at the first call for each posterior and position type, drawing from a device
-# generator seeded from `rng`. The step scales and sweep counts are inputs, so adaptation does
-# not recompile it and the sweep loops are not unrolled. The cache holds `objectid(tpost)`
-# rather than `tpost`, so a `MoveSet` kept after sampling does not keep the posterior alive.
-function Comrade.move_position(ms::Comrade.MoveSet, tpost, position::Reactant.AbstractConcreteArray, rng::AbstractRNG)
-    drng = Reactant.ReactantRNG(Reactant.to_rarray(rand(rng, UInt64, 2)))
-    c = ms.compiled[]
-    if isnothing(c) || c.key != objectid(tpost) || c.T !== typeof(position)
-        moves = map(e -> Comrade.prepare_device(e.moves, ReactantEx()), ms.entries)
-        f = Reactant.Compiler.compile(Comrade.sweep_moves, (drng, tpost, device_entries(ms, moves), position))
-        c = ms.compiled[] = (; key = objectid(tpost), T = typeof(position), moves, f)
-    end
-    return c.f(drng, tpost, device_entries(ms, c.moves), position)
-end
-
-device_entries(ms, moves) = map(ms.entries, moves) do e, m
-    Comrade.MHMoves(m, e.blocks, Reactant.to_rarray(e.τ), Reactant.ConcreteRNumber(e.n), e.nmax)
-end
-
 # ===========================================================================
 # Default callbacks (called between rounds; return value is collected into history)
 # ===========================================================================
@@ -730,6 +710,7 @@ function AbstractMCMC.sample(
         saveto isa DiskStore ? saveto.stride : chunk_size
     end
     warmup_draws_dir = saveto isa DiskStore ? joinpath(saveto.name, "warmup") : nothing
+    # One compiled move program serves warmup and sampling.
 
     if restart
         saveto isa DiskStore ||

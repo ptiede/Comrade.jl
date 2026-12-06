@@ -5,8 +5,8 @@ export StackedMove
 
 Moves of one concrete type stored compactly, so that one compiled step serves every member.
 A `StackedMove` behaves as a read-only vector of its members: `length(s)`, `s[k]` and
-iteration, in the iteration order of `moves`. A sweep of [`mh_steps`](@ref) steps the
-members in that order.
+iteration, in the iteration order of `moves`. A sweep of a [`MoveSampler`](@ref) steps
+the members in that order.
 
 Each field of the member type is stored once:
 

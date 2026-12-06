@@ -198,15 +198,14 @@ Comrade.default_disk_callback
 
 ```@docs
 Comrade.AbstractMove
-Comrade.MoveSet
+Comrade.MoveSampler
+Comrade.MoveState
+Comrade.move_table
 Comrade.NormalStep
 Comrade.SignStep
 Comrade.CompensatedMove
 Comrade.StackedMove
 Comrade.mh_step
-Comrade.mh_steps
-Comrade.MHMoves
-Comrade.adapt_scales!
 Comrade.ChainHyperMove
 Comrade.PhaseSheetMove
 Comrade.phase_sheet_moves
@@ -215,13 +214,6 @@ Comrade.FluxGainMove
 Comrade.flux_gain_move
 Comrade.CoordinateView
 Comrade.check_move
-Comrade.MoveCounts
-Comrade.move_summary
-Comrade.move_seconds
-Comrade.move_state
-Comrade.restore_moves!
-Comrade.sweep_moves
-Comrade.update_moves!
 ```
 
 The protocol a move implements, and the helpers for writing and checking one:

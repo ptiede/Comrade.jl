@@ -1,11 +1,12 @@
-# Geweke's (2004) joint-distribution test of the kernel a `MoveSet` runs. Each of `ngeweke`
+# Geweke's (2004) joint-distribution test of the kernel a `MoveSampler` runs. Each of `ngeweke`
 # replicates draws parameters from the prior and data from the model
-# (`simulate_observation`), then alternates `geweke_steps` calls of the kernel with new data.
+# (`simulate_observation`), then alternates `geweke_steps` steps of the kernel with new data.
 # The results are compared with fresh draws of parameters and data by two-sample KS tests at
 # level `ks_alpha`. Data stored in a move is not rebuilt for the new data. A move that rarely
 # moves passes untested, so check that `geweke_accept` is not near zero.
 
 using LinearAlgebra: dot
+import ComradeSamplers
 
 """
     geweke_test(move, post, θs; space = nothing, rng = Random.default_rng(), τ = 0.1,
@@ -23,7 +24,7 @@ function geweke_test(
     xs = [Comrade.inverse(view.tbase, θ) for θ in θs]
     d = Comrade._step_distribution(move)
     changed, direction = Comrade._first_change(move, Comrade.MoveBlocks(view, move), d, xs, rng, τ)
-    ms = MoveSet(post, (move,); space, initial_scale = τ)
+    ms = MoveSampler(post, (move,); space, initial_scale = τ)
     r = geweke_test(ms, Comrade._spread(changed, ncoords), [direction]; ngeweke, geweke_steps, ks_alpha, rng)
     return merge(r, (; geweke_accept = only(r.geweke_accept)))
 end
@@ -32,39 +33,34 @@ geweke_test(s::StackedMove, post::VLBIPosterior, θs; kwargs...) =
     [geweke_test(m, post, θs; kwargs...) for m in s]
 
 """
-    geweke_test(ms::MoveSet; ngeweke, geweke_steps = 10, rng = Random.default_rng(),
+    geweke_test(ms::MoveSampler; ngeweke, geweke_steps = 10, rng = Random.default_rng(),
                 ncoords = 5, ks_alpha = 1e-3) -> NamedTuple
 
-The test of one call of `ms` at its current step scales. For up to `ncoords` members of each
+The test of one step of `ms` at its initial step scales. For up to `ncoords` members of each
 entry, it compares up to `ncoords` of the coordinates the member changes and the position
 along the member's direction. `geweke_accept` holds one rate per entry.
 """
 function geweke_test(
-        ms::MoveSet; ngeweke, geweke_steps = 10, rng = Random.default_rng(), ncoords = 5,
+        ms::MoveSampler; ngeweke, geweke_steps = 10, rng = Random.default_rng(), ncoords = 5,
         ks_alpha = 1.0e-3
     )
     view = ms.view
-    run = MoveSet(
-        view.tbase.lpost, map(e -> e.moves, ms.entries); space = Comrade.space(view),
-        rounds = [e.n for e in ms.entries], target_accept = ms.target_accept
-    )
-    foreach((a, b) -> copyto!(a.τ, b.τ), run.entries, ms.entries)
     xs = prior_sample(rng, view.tbase, 10)
     moved = [
         let (changed, direction) = Comrade._first_change(
-                    e.moves[k], e.blocks, Comrade.step_distribution(e.moves), xs, rng, e.τ[k]
+                    e.moves[k], e.blocks, Comrade.step_distribution(e.moves), xs, rng, e.initial_scale
                 )
                 Comrade._spread(changed, ncoords), direction
             end
             for e in ms.entries for k in Comrade._spread(1:length(e.moves), ncoords)
     ]
     idx = sort!(unique(reduce(vcat, first.(moved))))
-    return geweke_test(run, idx, collect(last.(moved)); ngeweke, geweke_steps, ks_alpha, rng)
+    return geweke_test(ms, idx, collect(last.(moved)); ngeweke, geweke_steps, ks_alpha, rng)
 end
 
-# The test of one call of `ms` on the latent coordinates `idx`, the projections onto `dirs`
+# The test of one step of `ms` on the latent coordinates `idx`, the projections onto `dirs`
 # and the log-likelihood; throws if a KS statistic exceeds the critical value.
-function geweke_test(ms::MoveSet, idx, dirs; ngeweke, geweke_steps, ks_alpha, rng)
+function geweke_test(ms::MoveSampler, idx, dirs; ngeweke, geweke_steps, ks_alpha, rng)
     tbase = ms.view.tbase
     post = tbase.lpost
     isnothing(post.dataimg) || throw(
@@ -74,14 +70,19 @@ function geweke_test(ms::MoveSet, idx, dirs; ngeweke, geweke_steps, ks_alpha, rn
         data = simulate_observation(rng, post, θ)
         return Comrade.setproperties(post, (; data, lklhds = map(Comrade.makelikelihood, data)))
     end
+    accepted, proposed = zeros(Int, length(ms.entries)), zeros(Int, length(ms.entries))
     moved = map(1:ngeweke) do _
         θ = prior_sample(rng, post)
-        x = Comrade.inverse(tbase, θ)
+        X, state = ComradeSamplers.step(rng, tbase, ms; initial_params = reshape(Comrade.inverse(tbase, θ), :, 1))
         py = with_data(θ)
         for t in 1:geweke_steps
-            t > 1 && (py = with_data(transform(tbase, x)))
-            x = ms(x, Comrade.TransformedVLBIPosterior(py, tbase.transform), rng; adapt = false)
+            t > 1 && (py = with_data(transform(tbase, vec(X))))
+            X, state = ComradeSamplers.step(rng, Comrade.TransformedVLBIPosterior(py, tbase.transform), ms, state)
+            stats = Tuple(ComradeSamplers.getstats(state))
+            accepted .+= map(s -> sum(s.accepted), stats)
+            proposed .+= map(s -> sum(s.proposed), stats)
         end
+        x = vec(X)
         return vcat(x[idx], dot.(dirs, Ref(x)), Comrade.loglikelihood(py, transform(tbase, x)))
     end
     fresh = map(1:ngeweke) do _
@@ -97,6 +98,6 @@ function geweke_test(ms::MoveSet, idx, dirs; ngeweke, geweke_steps, ks_alpha, rn
             "coordinates $idx, $(length(dirs)) move directions and the log-likelihood against " *
             "a critical value $(round(crit; digits = 3))"
     )
-    geweke_accept = [sum(c.sampling.accepted) / sum(c.sampling.proposed) for c in ms.recorder.counts]
+    geweke_accept = accepted ./ proposed
     return (; geweke = ks, geweke_critical = crit, geweke_accept)
 end

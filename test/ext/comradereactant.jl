@@ -6,10 +6,6 @@ import TransformVariables as TV
 
 const ReactantEx = Comrade.ComradeBase.ReactantEx
 
-mutable struct _DeviceMovesState
-    position::Any
-end
-
 # Reference-antenna gains fix some sites to a constant value. Rebuilding the full
 # parameter vector used to scatter those constants into a freshly-allocated array
 # (`yfv[fixed_index] .= fixed_values`), which forces scalar indexing and fails to
@@ -217,58 +213,6 @@ end
     post_cpu = VLBIPosterior(SkyModel(test_model, gprior, g), vis; admode = nothing)
     post = Comrade.prepare_device(post_cpu, ReactantEx())
     sp = Comrade.PT.StdNormal()
-
-    # MoveSet between NUTS chunks on a device position proposes every round
-    rwmove = CompensatedMove(
-        "f1_rw", CoordinateView(post_cpu, sp), @optic(_.sky.f1), @optic(_.sky.f2), (v, old, new, read) -> v
-    )
-    ms = MoveSet(post_cpu, (rwmove,); space = sp, rounds = 4)
-    mdir = mktempdir()
-    mout = sample(
-        post, ReactantNUTS(; n_adapts = 20, max_tree_depth = 4, init_step_size = 0.01), 20;
-        saveto = DiskStore(name = mdir, stride = 10), transport_method = sp, between_chunks = ms
-    ).out
-    msum = only(move_summary(ms))
-    @test msum.warmup.proposed == 4 * 2 && msum.sampling.proposed == 4 * 1
-    @test 0 < msum.warmup.accepted + msum.sampling.accepted
-    @test all(p -> all(isfinite, values(p.sky)), Comrade.postsamples(load_samples(mout)))
-    rm(mdir; recursive = true)
-
-    # A device call runs every entry in one compiled program, which adaptation does not
-    # recompile.
-    mview = CoordinateView(post_cpu, sp)
-    c = [1.0]
-    scaled(v, old, new, read) = v * sum(c)
-    move(name, shift) = CompensatedMove(name, mview, shift, @optic(_.sky.f2), scaled)
-    stacked = StackedMove([move("fτ", @optic(_.sky.τ1)), move("fτ", @optic(_.sky.τ1))]; name = "fτ")
-    drounds = [6, 3, 4]
-    msd = MoveSet(post_cpu, (move("f1", @optic(_.sky.f1)), stacked, move("ξ1", @optic(_.sky.ξ1))); space = sp, rounds = drounds)
-    tdev = Comrade.transport_to(post, sp)
-    xstart = Comrade.inverse(Comrade.transport_to(post_cpu, sp), prior_sample(Random.Xoshiro(3), post_cpu))
-    warm = (; phase = :warmup, step = 2, total = 20)
-    sd = msd(_DeviceMovesState(Reactant.to_rarray(xstart)), tdev, warm, Random.Xoshiro(30))
-    @test sd.position isa Reactant.AbstractConcreteArray
-    @test Array(sd.position) != xstart
-    @test [m.warmup.proposed for m in move_summary(msd)] == drounds .* [1, 2, 1]
-    @test all(m -> m.τ != fill(0.1, length(m.τ)), move_summary(msd))
-    program = msd.compiled[].f
-    msd(sd, tdev, warm, Random.Xoshiro(31))
-    @test msd.compiled[].f === program
-
-    # Likelihood-invariant moves leave the likelihood unchanged on the device; `u` and `w`
-    # do not enter the sky.
-    post_u = VLBIPosterior(SkyModel(test_model, merge(gprior, (u = VLBIGaussian(0.0, 1.0), w = VLBIGaussian(0.0, 1.0))), g), vis; admode = nothing)
-    uview = CoordinateView(post_u, sp)
-    keep(v, old, new, read) = v
-    umove = CompensatedMove("u", uview, @optic(_.sky.u), @optic(_.sky.f2), keep; likelihood_invariant = true)
-    wmove = CompensatedMove("w", uview, @optic(_.sky.w), @optic(_.sky.f2), keep; likelihood_invariant = true)
-    tdev_u = Comrade.transport_to(Comrade.prepare_device(post_u, ReactantEx()), sp)
-    thost_u = Comrade.transport_to(post_u, sp)
-    xu = Comrade.inverse(thost_u, prior_sample(Random.Xoshiro(4), post_u))
-    msu = MoveSet(post_u, (umove, wmove); space = sp, rounds = [5, 3])
-    xu′ = Array(msu(_DeviceMovesState(Reactant.to_rarray(xu)), tdev_u, warm, Random.Xoshiro(31)).position)
-    @test xu′ != xu
-    @test Comrade.loglikelihood(post_u, transform(thost_u, xu′)) ≈ Comrade.loglikelihood(post_u, transform(thost_u, xu)) rtol = 1.0e-9
 
     # full run to disk in the StdNormal space
     dir = mktempdir()

@@ -6,7 +6,7 @@ include("posteriorsamples.jl")
 include("moves.jl")
 include("stacked_move.jl")
 include("mh_steps.jl")
-include("move_set.jl")
+include("move_sampler.jl")
 include("chain_moves.jl")
 include("reactant.jl")
 

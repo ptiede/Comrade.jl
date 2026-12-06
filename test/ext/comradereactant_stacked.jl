@@ -22,7 +22,7 @@ Comrade.propose(m::_DirectionMove, (b,), read, u) = (Comrade.latent(b) .+ u .* m
 
 _hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(args...)))
 
-# `mh_steps` of stacked moves compiled with Reactant: the same random numbers give the same
+# `run_sweeps` of stacked moves compiled with Reactant: the same random numbers give the same
 # steps as on the host, the step loop has no branch on the member, and the number of sweeps is
 # a runtime input. Uses the test moves of test/Core/moves.jl.
 @testset "stacked moves under Reactant" begin
@@ -46,7 +46,7 @@ _hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(a
             )
             famd = Reactant.to_rarray(fam)
             blocks = Comrade.MoveBlocks(CoordinateView(thost), fam)
-            draws = Comrade.step_draws(fam, Random.Xoshiro(2), [0.2, 0.3], nmax)
+            draws = map(a -> a[:, :, 1], Comrade.step_draws(fam, Random.Xoshiro(2), [0.2, 0.3], nmax, 1))
             drawsd = map(Reactant.to_rarray, draws)
             steps = @compile Comrade.run_sweeps(tdev, famd, blocks, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
             hlo = string(@code_hlo Comrade.run_sweeps(tdev, famd, blocks, xd, drawsd..., Reactant.ConcreteRNumber(nmax)))
@@ -62,19 +62,6 @@ _hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(a
                 n == nmax && @test 0 < count(sh.accepted) < 2nmax
                 n == 0 && @test Array(xdn) == x0
             end
-
-            mp = MHMoves(famd, blocks, Reactant.to_rarray([0.2, 0.3]), Reactant.ConcreteRNumber(nmax), nmax)
-            rng = Reactant.ReactantRNG()
-            run = @compile mh_steps(rng, tdev, mp, xd)
-            x1, s1 = run(rng, tdev, mp, xd)
-            @test size(Array(s1.logα)) == (2, nmax) && !any(isnan, Array(s1.logα))
-            @test 0 < sum(Array(s1.accepted)) < 2nmax
-            @test Array(x1) != x0
-            x2, s2 = run(rng, tdev, MHMoves(famd, blocks, mp.τ, Reactant.ConcreteRNumber(5), nmax), xd)
-            @test all(isnan, Array(s2.logα)[:, 6:end]) && !any(Array(s2.accepted)[:, 6:end])
-            h = MHMoves(thost, fam; τ = [0.2, 0.3], n = 5)
-            adapt_scales!(h, map(Array, s2), 0)
-            @test all(isfinite, h.τ) && h.τ != [0.2, 0.3]
         end
 
         # the compiled program does not grow with the number of members
@@ -83,11 +70,9 @@ _hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(a
             )
             nops = map((2, 32)) do m
                 s = StackedMove([mk(i) for i in 1:m])
-                mh = MHMoves(
-                    Reactant.to_rarray(s), Comrade.MoveBlocks(CoordinateView(thost), s),
-                    Reactant.to_rarray(fill(0.1, m)), Reactant.ConcreteRNumber(5), 5
-                )
-                _hlo_ops(mh_steps, Reactant.ReactantRNG(), tdev, mh, xd)
+                draws = map(a -> Reactant.to_rarray(a[:, :, 1]), Comrade.step_draws(s, Random.Xoshiro(3), fill(0.1, m), 5, 1))
+                blocks = Comrade.MoveBlocks(CoordinateView(thost), s)
+                _hlo_ops(Comrade.run_sweeps, tdev, Reactant.to_rarray(s), blocks, xd, draws..., Reactant.ConcreteRNumber(5))
             end
             @test nops[1] == nops[2]
         end
@@ -119,7 +104,7 @@ end
             phase_sheet_moves(view, @optic(_.instrument.gp)), chain_hyper_moves(view, @optic(_.instrument.lg)),
             StackedMove((flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg)),)),
         )
-        draws = Comrade.step_draws(s, Random.Xoshiro(2), fill(0.3, length(s)), nmax)
+        draws = map(a -> a[:, :, 1], Comrade.step_draws(s, Random.Xoshiro(2), fill(0.3, length(s)), nmax, 1))
         sd, drawsd = Reactant.to_rarray(s), map(Reactant.to_rarray, draws)
         blocks = Comrade.MoveBlocks(view, s)
         steps = @compile Comrade.run_sweeps(tdev, sd, blocks, xd, drawsd..., Reactant.ConcreteRNumber(nmax))
@@ -129,4 +114,5 @@ end
         @test Array(sr.accepted) == sh.accepted && any(sh.accepted)
         @test Array(sr.logα) ≈ sh.logα atol = 1.0e-10
     end
+
 end

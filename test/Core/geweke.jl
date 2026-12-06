@@ -112,7 +112,7 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         @test all(<=(r.geweke_critical), r.geweke)
     end
 
-    @testset "chain hyperparameters and MoveSet: $(Comrade._space_name(space))" for space in (nothing, sp)
+    @testset "chain hyperparameters and MoveSampler: $(Comrade._space_name(space))" for space in (nothing, sp)
         view = CoordinateView(post, space)
         fg = flux_gain_move(view; flux = @optic(_.sky.f1), gains = @optic(_.instrument.lg))
         hm = chain_hyper_moves(view, @optic(_.instrument.lg))
@@ -122,8 +122,8 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
         sheet = phase_sheet_moves(view, @optic(_.instrument.gp))
         @test _passes(
             geweke_test(
-                MoveSet(
-                    post, (fg, sheet, hm); space, rounds = [2, 1, 1],
+                MoveSampler(
+                    post, (fg, sheet, hm); space, sweeps = [2, 1, 1],
                     initial_scale = [0.05, nothing, 0.5]
                 ); rng, kw...
             )
