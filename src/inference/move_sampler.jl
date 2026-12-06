@@ -42,9 +42,9 @@ caller chooses how many `step_warmup` calls to make.
 To use the moves between the steps of another sampler, hand its chains over with
 `ComradeSamplers.setparams!!` and read them back with `ComradeSamplers.getparams`.
 """
-struct MoveSampler{E <: Tuple, V <: CoordinateView}
+struct MoveSampler{E <: Tuple, S}
     entries::E
-    view::V
+    space::S
     keep_steps::Bool
 end
 
@@ -97,7 +97,7 @@ function MoveSampler(
         )
     end
     (any(likelihood_invariant, stacks) && space isa PT.StdNormal) && _check_std_density(view)
-    return MoveSampler(entries, view, keep_steps)
+    return MoveSampler(entries, Comrade.space(view), keep_steps)
 end
 
 """
@@ -121,7 +121,10 @@ acceptance probabilities `min(1, exp(logα))`. With `keep_steps`, `per_step` als
 `logα` and `accepted` of every step, as arrays indexed by member, sweep and chain. The
 statistics of the first `step` are zero. [`move_table`](@ref) formats them.
 
-The state is immutable and holds plain arrays, so it serves as a checkpoint.
+A step writes into the arrays of the state it is given and returns a state holding the same
+arrays, so the old state must not be used afterward; on a device this lets the compiled step
+reuse the input buffers. `getparams` and the transition a step returns are the state's `θ`.
+The state holds plain arrays, so serializing it checkpoints the moves.
 """
 struct MoveState{T, S, N, St}
     θ::T
@@ -137,7 +140,8 @@ function ComradeSamplers.setparams!!(tpost, state::MoveState, Θ)
     size(Θ) == size(state.θ) || throw(
         DimensionMismatch("the chains have size $(size(Θ)); the move state holds $(size(state.θ))")
     )
-    return setproperties(state, (; θ = Θ))
+    copyto!(state.θ, Θ)
+    return state
 end
 
 # Throws unless the StdNormal log density of `view` is the log-likelihood plus
@@ -191,7 +195,8 @@ function ComradeSamplers.step(rng::AbstractRNG, tpost, s::MoveSampler; initial_p
         return (; logα = fill(NaN, dims), accepted = fill(false, dims))
     end
     stats = map(st -> merge(st, (; proposed = zero(st.proposed))), step_stats(s, unstepped))
-    return Θ, MoveState(Θ, τ, 0, stats)
+    θ = copy(Θ)
+    return θ, MoveState(θ, τ, 0, stats)
 end
 
 ComradeSamplers.step(rng::AbstractRNG, tpost, s::MoveSampler, state::MoveState) =
@@ -209,8 +214,15 @@ function move_step(rng, tpost, s::MoveSampler, state::MoveState; adapt::Bool)
     end
     Θ′, results = map_chains((x, d) -> move_chain(tpost, s.entries, x, d), state.θ, draws)
     τ′ = adapt ? map((e, τ, r) -> adapt_scale(e, τ, r, state.adapted), s.entries, state.τ, results) : state.τ
-    return Θ′, MoveState(Θ′, τ′, state.adapted + adapt, step_stats(s, results))
+    copyto!(state.θ, Θ′)
+    foreach(copyto!, state.τ, τ′)
+    copy_leaves!(state.stats, step_stats(s, results))
+    adapted = adapt ? state.adapted + 1 : state.adapted
+    return state.θ, MoveState(state.θ, state.τ, adapted, state.stats)
 end
+
+copy_leaves!(dst::AbstractArray, src) = copyto!(dst, src)
+copy_leaves!(dst::NamedTuple, src) = foreach(copy_leaves!, dst, src)
 
 # The sweeps of every entry of `entries` in turn from the latent point `x` of one chain, with
 # the steps and log uniforms of that chain in `draws`.
@@ -252,7 +264,7 @@ stack_chains(outs::AbstractVector) = stack(outs)
 function adapt_scale(e, τ, r, adapted)
     adapts_scale(step_distribution(e.moves)) || return τ
     nchains = size(r.logα, 3)
-    ᾱ = dropdims(sum(accept_prob.(r.logα); dims = 3); dims = 3) ./ nchains
+    ᾱ = sum(accept_prob.(r.logα); dims = 3)[:, :, 1] ./ nchains
     w = inv.((adapted * e.sweeps .+ (1:e.sweeps)) .^ 0.6)
     return clamp.(τ .* exp.((ᾱ .- e.target_accept) * w), 1.0e-8, 10.0)
 end
@@ -261,9 +273,9 @@ function step_stats(s::MoveSampler, results)
     stats = map(results) do r
         m, n, K = size(r.logα)
         sums = (;
-            proposed = fill(n * K, m),
-            accepted = vec(sum(r.accepted; dims = (2, 3))),
-            sum_accept_prob = vec(sum(accept_prob.(r.logα); dims = (2, 3))),
+            proposed = fill!(similar(r.accepted, Int, m), n * K),
+            accepted = sum(r.accepted; dims = (2, 3))[:, 1, 1],
+            sum_accept_prob = sum(accept_prob.(r.logα); dims = (2, 3))[:, 1, 1],
         )
         return s.keep_steps ? merge(sums, (; per_step = r)) : sums
     end
@@ -292,7 +304,7 @@ end
 
 # Throws unless `tpost` samples the latent space the moves of `s` act in.
 function check_moves_space(s::MoveSampler, tpost)
-    want = space(s.view)
+    want = s.space
     have = _node_space(PT.transport_node(tpost.transform))
     typeof(have) == typeof(want) || throw(
         ArgumentError(

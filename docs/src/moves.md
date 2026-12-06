@@ -109,8 +109,7 @@ posterior it steps must all use the same latent space; a step throws an error ot
 A `MoveSampler` implements the stepping interface of the ComradeSamplers package (`step`,
 `step_warmup`, `getparams`, `setparams!!`, `getstats`); add ComradeSamplers to your
 environment to call it. The sampler holds only its configuration; the chains, the step scales
-and the statistics of the last step are in a [`MoveState`](@ref), which every step returns
-anew:
+and the statistics of the last step are in a [`MoveState`](@ref):
 
 ```julia
 using Random
@@ -132,8 +131,12 @@ end
 
 The chains are a `d × K` matrix with one latent point per column; a single chain is a
 `d × 1` matrix. The first `step` moves nothing. Each further step runs the entries in order on
-every chain, each for its `sweeps`, and returns a new matrix. A proposal with a NaN
-acceptance ratio is rejected. All chains draw their random numbers from `rng`.
+every chain, each for its `sweeps`. A step writes the new chains, scales and statistics into
+the arrays of the state it is given and returns a state holding those arrays: use only the
+returned state, and copy `Θ` or `CS.getparams(state)` to keep them past the next step. The
+first `step` copies `initial_params`, and `CS.setparams!!` copies the chains it is given, so
+steps never overwrite the caller's arrays. A proposal with a NaN acceptance ratio is rejected.
+All chains draw their random numbers from `rng`.
 
 `step_warmup` also adapts the log step scale of each member by a Robbins–Monro recursion
 toward `target_accept`, on the acceptance probability averaged over the chains (see
@@ -191,8 +194,38 @@ sweeps and chains. With `keep_steps = true`, `per_step` also holds the `logα` a
 of every step. [`move_table`](@ref) formats them, or the sum of the statistics of several
 steps passed as `stats`.
 
-A `MoveState` is immutable and holds plain arrays, so saving it (for example with
-`Serialization.serialize`) checkpoints the moves.
+A `MoveState` holds plain arrays, so saving it (for example with `Serialization.serialize`)
+between steps checkpoints the moves.
+
+### On a device
+
+With a posterior moved to a Reactant device, compile `step` and `step_warmup` once each and
+call the compiled functions. The chains step in one batched program whose size does not
+depend on their number, the random numbers are drawn on the device from a `ReactantRNG`, and
+the step scales adapt on the device. The compiled `step` reuses the buffers of the state it is
+given.
+
+```julia
+using Reactant
+
+ex = Comrade.ComradeBase.ReactantEx()
+tdev = transport_to(Comrade.prepare_device(post, ex), sp)
+_, state = CS.step(rng, tpost, ms; initial_params = Θ0)  # on the host
+state = Comrade.prepare_device(state, ex)
+drng = Reactant.ReactantRNG(Reactant.to_rarray(rand(rng, UInt64, 2)))
+
+step = @compile CS.step(drng, tdev, ms, state)
+warmup = @compile CS.step_warmup(drng, tdev, ms, state)
+for i in 1:1000
+    Θ, state = warmup(drng, tdev, ms, state)
+end
+for i in 1:1000
+    Θ, state = step(drng, tdev, ms, state)
+end
+```
+
+The sampler `ms` is built from the host posterior. Every device array the moves or the
+posterior read is copied once per chain inside the batched program.
 
 ## Writing a move
 

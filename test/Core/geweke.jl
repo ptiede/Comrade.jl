@@ -125,7 +125,7 @@ _passes(r) = all(<=(r.geweke_critical), r.geweke) && all(>(0.05), r.geweke_accep
                 MoveSampler(
                     post, (fg, sheet, hm); space, sweeps = [2, 1, 1],
                     initial_scale = [0.05, nothing, 0.5]
-                ); rng, kw...
+                ), CoordinateView(post, space).tbase; rng, kw...
             )
         )
     end

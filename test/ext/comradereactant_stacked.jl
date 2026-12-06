@@ -1,5 +1,6 @@
 using Reactant
 using Random
+import ComradeSamplers as CS
 
 # The toy sky of test/Core/moves.jl with log-scale parameters, whose Gaussian priors compile
 # with Reactant: the flux depends on `a + b + c` only.
@@ -77,6 +78,66 @@ _hlo_ops(f, args...) = count("stablehlo.", string(@code_hlo optimize = false f(a
             @test nops[1] == nops[2]
         end
     end
+end
+
+_move_chains(tpost, entries, Θ, draws) =
+    Comrade.map_chains((x, d) -> Comrade.move_chain(tpost, entries, x, d), Θ, draws)
+
+# A MoveSampler compiled with Reactant: the chains step in one batched program, as on the host,
+# and the compiled step reuses the buffers of the state it is given.
+@testset "MoveSampler under Reactant" begin
+    _, vis, _, _, _ = load_data()
+    vis = Comrade.EHTObservationTable{Comrade.datumtype(vis)}(
+        Comrade.measurement(vis), 1000 .* Comrade.noise(vis), Comrade.arrayconfig(vis)
+    )
+    g = imagepixels(μas2rad(150.0), μas2rad(150.0), 8, 8)
+    post_cpu = VLBIPosterior(SkyModel(_log_toy_sky, _log_toy_prior(), g), vis; admode = nothing)
+    ex = Comrade.ComradeBase.ReactantEx()
+    thost, tdev = asflat(post_cpu), asflat(Comrade.prepare_device(post_cpu, ex))
+    mv = StackedMove([_DirectionMove([1.0, 0.0, 0.0, 0.0]), _DirectionMove([0.0, 0.5, 0.5, 0.0])])
+    ms = MoveSampler(post_cpu, (mv, _WalkMove(4)); sweeps = [3, 2], keep_steps = true)
+    chains(K) = reduce(hcat, [Comrade.inverse(thost, prior_sample(Random.Xoshiro(k), post_cpu)) for k in 1:K])
+    device_state(Θ) = Comrade.prepare_device(last(CS.step(Random.Xoshiro(0), thost, ms; initial_params = Θ)), ex)
+    K = 3
+    Θ0 = chains(K)
+
+    # each chain takes the host's steps from the same draws
+    draws = map(ms.entries) do e
+        steps, logu = Comrade.step_draws(e.moves, Random.Xoshiro(5), fill(0.3, length(e.moves)), e.sweeps, K)
+        return (; steps, logu)
+    end
+    Θh, rh = _move_chains(thost, ms.entries, Θ0, draws)
+    Θd, rd = @jit _move_chains(tdev, ms.entries, Reactant.to_rarray(Θ0), Reactant.to_rarray(draws))
+    @test Array(Θd) ≈ Θh atol = 1.0e-10
+    for (a, b) in zip(rd, rh)
+        @test Array(a.accepted) == b.accepted
+        @test isequal(isnan.(Array(a.logα)), isnan.(b.logα))
+        @test filter(!isnan, Array(a.logα)) ≈ filter(!isnan, b.logα) atol = 1.0e-10
+    end
+    @test any(rh[1].accepted) && !all(rh[1].accepted)
+
+    # step and step_warmup compile once each; the warmup adapts on the device
+    rng = Reactant.ReactantRNG(Reactant.to_rarray(UInt64[1, 2]))
+    st0 = device_state(Θ0)
+    step = @compile assert_nonallocating = true CS.step(rng, tdev, ms, st0)
+    warmup = @compile CS.step_warmup(rng, tdev, ms, st0)
+    Θ1, st1 = step(rng, tdev, ms, st0)
+    @test typeof(st1) == typeof(st0) && Array(Θ1) != Θ0
+    @test Array(st1.stats[1].proposed) == fill(3K, 2) && Array(st1.stats[2].proposed) == [2K]
+    @test size(st1.stats[1].per_step.logα) == (2, 3, K)
+    τ1 = Array(st1.τ[1])
+    _, st2 = warmup(rng, tdev, ms, st1)
+    _, st3 = warmup(rng, tdev, ms, st2)
+    @test typeof(st3) == typeof(st0) && Reactant.to_number(st3.adapted) == 2
+    @test Array(st3.τ[1]) != τ1
+    τ3 = Array(st3.τ[1])
+    _, st4 = step(rng, tdev, ms, st3)
+    @test Array(st4.τ[1]) == τ3 && Reactant.to_number(st4.adapted) == 2
+    @test CS.getparams(st4) === st4.θ
+
+    # the program does not grow with the number of chains
+    @test _hlo_ops(CS.step, rng, tdev, ms, device_state(chains(2))) ==
+        _hlo_ops(CS.step, rng, tdev, ms, device_state(chains(8)))
 end
 
 # Hyperpriors whose StdNormal transports compile with Reactant.

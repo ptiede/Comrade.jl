@@ -225,7 +225,8 @@ _stack_prior() = (
         @test any(r.accepted) && !all(r.accepted)
         @test vec(Θ1) != x0 && st1.τ === st0.τ && st1.adapted == 0
         @test Comrade.loglikelihood(post, transform(tpost, vec(Θ1))) ≈ Comrade.loglikelihood(post, θs[1]) rtol = 1.0e-8
-        @test CS.step(Random.Xoshiro(1), tpost, mp, st0)[1] == Θ1
+        @test Θ1 === st0.θ  # a step writes into the state it is given
+        @test CS.step(Random.Xoshiro(1), tpost, mp, _move_state(mp, tpost, x0; τ = [0.2, 0.3]))[1] == Θ1
 
         # `mh_step` makes the steps of `run_sweeps` one at a time from the same numbers
         for s in (prod, walk)
@@ -425,8 +426,9 @@ Comrade.propose(m::_TwiceMove, (a, b), read, u) = (Comrade.latent(a) .+ u, Comra
         @test st0.τ[1] == [0.05] && all(isnan, st0.τ[2]) && st0.adapted == 0
         @test keys(CS.getstats(st0)) == (:flux_gain, Symbol("phase_sheet[gp]"))
         @test all(s -> iszero(s.proposed) && iszero(s.accepted) && iszero(s.sum_accept_prob), CS.getstats(st0))
+        X0 = copy(Θ0)
         Θ1, st1 = CS.step_warmup(Random.Xoshiro(1), tflat, ms, st0)
-        @test Θ1 != Θ0 && st1.adapted == 1
+        @test Θ1 != X0 && st1.adapted == 1
         s = CS.getstats(st1)
         @test s[1].proposed == [5] && s[2].proposed == fill(3, length(sheet))
         @test st1.τ[1] != [0.05] && st1.τ[2] === st0.τ[2]
@@ -436,9 +438,9 @@ Comrade.propose(m::_TwiceMove, (a, b), read, u) = (Comrade.latent(a) .+ u, Comra
         Θ2, st2 = CS.step(Random.Xoshiro(2), tflat, ms, st1)
         @test st2.τ === st1.τ && st2.adapted == 1
         @test occursin(Regex("flux_gain\\s*│\\s*\\d+\\s*│\\s*5\\s*│"), move_table(ms, st2))
-        st3 = CS.setparams!!(tflat, st2, Θ0)
-        @test CS.getparams(st3) === Θ0 && st3.τ === st2.τ && st2.θ === Θ2
-        @test_throws "the chains have size ($(length(x0)), 2); the move state holds ($(length(x0)), 1)" CS.setparams!!(tflat, st2, hcat(Θ0, Θ0))
+        st3 = CS.setparams!!(tflat, st2, X0)
+        @test CS.getparams(st3) == X0 && CS.getparams(st3) !== X0 && st3.τ === st2.τ
+        @test_throws "the chains have size ($(length(x0)), 2); the move state holds ($(length(x0)), 1)" CS.setparams!!(tflat, st3, hcat(X0, X0))
         CS.test_interface(Random.Xoshiro(5), tflat, ms, hcat(x0, x0))
         @test CS.warmup_done(ms, st2)
         # a step that accepts nothing leaves the chains unchanged

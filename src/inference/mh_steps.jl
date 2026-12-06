@@ -70,7 +70,7 @@ end
 adapts_scale(::NormalStep) = true
 adapts_scale(::SignStep) = false
 
-accept_prob(logα) = isnan(logα) ? zero(logα) : min(one(logα), exp(logα))
+accept_prob(logα) = ifelse(isnan(logα), zero(logα), min(one(logα), exp(logα)))
 
 """
     check_move(s::StackedMove, post, θs; kwargs...) -> Vector{NamedTuple}

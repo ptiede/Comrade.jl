@@ -25,7 +25,7 @@ function geweke_test(
     d = Comrade._step_distribution(move)
     changed, direction = Comrade._first_change(move, Comrade.MoveBlocks(view, move), d, xs, rng, τ)
     ms = MoveSampler(post, (move,); space, initial_scale = τ)
-    r = geweke_test(ms, Comrade._spread(changed, ncoords), [direction]; ngeweke, geweke_steps, ks_alpha, rng)
+    r = geweke_test(ms, view.tbase, Comrade._spread(changed, ncoords), [direction]; ngeweke, geweke_steps, ks_alpha, rng)
     return merge(r, (; geweke_accept = only(r.geweke_accept)))
 end
 
@@ -33,19 +33,18 @@ geweke_test(s::StackedMove, post::VLBIPosterior, θs; kwargs...) =
     [geweke_test(m, post, θs; kwargs...) for m in s]
 
 """
-    geweke_test(ms::MoveSampler; ngeweke, geweke_steps = 10, rng = Random.default_rng(),
+    geweke_test(ms::MoveSampler, tpost; ngeweke, geweke_steps = 10, rng = Random.default_rng(),
                 ncoords = 5, ks_alpha = 1e-3) -> NamedTuple
 
-The test of one step of `ms` at its initial step scales. For up to `ncoords` members of each
+The test of one step of `ms` on the transformed posterior `tpost` at its initial step scales. For up to `ncoords` members of each
 entry, it compares up to `ncoords` of the coordinates the member changes and the position
 along the member's direction. `geweke_accept` holds one rate per entry.
 """
 function geweke_test(
-        ms::MoveSampler; ngeweke, geweke_steps = 10, rng = Random.default_rng(), ncoords = 5,
+        ms::MoveSampler, tpost; ngeweke, geweke_steps = 10, rng = Random.default_rng(), ncoords = 5,
         ks_alpha = 1.0e-3
     )
-    view = ms.view
-    xs = prior_sample(rng, view.tbase, 10)
+    xs = prior_sample(rng, tpost, 10)
     moved = [
         let (changed, direction) = Comrade._first_change(
                     e.moves[k], e.blocks, Comrade.step_distribution(e.moves), xs, rng, e.initial_scale
@@ -55,13 +54,12 @@ function geweke_test(
             for e in ms.entries for k in Comrade._spread(1:length(e.moves), ncoords)
     ]
     idx = sort!(unique(reduce(vcat, first.(moved))))
-    return geweke_test(ms, idx, collect(last.(moved)); ngeweke, geweke_steps, ks_alpha, rng)
+    return geweke_test(ms, tpost, idx, collect(last.(moved)); ngeweke, geweke_steps, ks_alpha, rng)
 end
 
-# The test of one step of `ms` on the latent coordinates `idx`, the projections onto `dirs`
-# and the log-likelihood; throws if a KS statistic exceeds the critical value.
-function geweke_test(ms::MoveSampler, idx, dirs; ngeweke, geweke_steps, ks_alpha, rng)
-    tbase = ms.view.tbase
+# The test of one step of `ms` on `tbase` on the latent coordinates `idx`, the projections onto
+# `dirs` and the log-likelihood; throws if a KS statistic exceeds the critical value.
+function geweke_test(ms::MoveSampler, tbase, idx, dirs; ngeweke, geweke_steps, ks_alpha, rng)
     post = tbase.lpost
     isnothing(post.dataimg) || throw(
         ArgumentError("the joint-distribution test cannot simulate the image data of the posterior")
