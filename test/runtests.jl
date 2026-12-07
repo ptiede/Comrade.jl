@@ -19,6 +19,7 @@ include(joinpath(@__DIR__, "test_util.jl"))
 # Pkg.develop(PackageSpec(url = "https://github.com/ptiede/ComradeBase.jl"))
 @testset "Comrade.jl" begin
     include(joinpath(@__DIR__, "Core/core.jl"))
+    include(joinpath(@__DIR__, "ext/comradekineticsamplers.jl"))
     include(joinpath(@__DIR__, "ext/comradeahmc.jl"))
     include(joinpath(@__DIR__, "ext/comrademcmcdiagnostictools.jl"))
     include(joinpath(@__DIR__, "ext/comradeoptimization.jl"))

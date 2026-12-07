@@ -4,7 +4,6 @@ using Adapt
 using AbstractMCMC
 using Accessors: Accessors, @optic, @set, PropertyLens, getproperties, setproperties
 using ArgCheck: @argcheck
-import ComradeSamplers
 import ConstructionBase
 using DensityInterface
 import Distributions as Dists
@@ -72,6 +71,7 @@ import ComradeBase: flux, radialextent, intensitymap, intensitymap!,
     logclosure_amplitude, logclosure_amplitudemap,
     visibility, amplitude,
     amplitudemap
+include("samplers.jl")
 include("macro_utils.jl")
 include("observations/observations.jl")
 include("instrument/instrument.jl")

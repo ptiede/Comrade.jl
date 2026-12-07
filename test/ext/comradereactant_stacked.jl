@@ -1,6 +1,6 @@
 using Reactant
 using Random
-import ComradeSamplers as CS
+using Comrade: Samplers
 
 # The toy sky of test/Core/moves.jl with log-scale parameters, whose Gaussian priors compile
 # with Reactant: the flux depends on `a + b + c` only.
@@ -97,7 +97,7 @@ _move_chains(tpost, entries, Θ, draws) =
     mv = StackedMove([_DirectionMove([1.0, 0.0, 0.0, 0.0]), _DirectionMove([0.0, 0.5, 0.5, 0.0])])
     ms = MoveSampler(post_cpu, (mv, _WalkMove(4)); sweeps = [3, 2], keep_steps = true)
     chains(K) = reduce(hcat, [Comrade.inverse(thost, prior_sample(Random.Xoshiro(k), post_cpu)) for k in 1:K])
-    device_state(Θ) = Comrade.prepare_device(CS.initialize(Random.Xoshiro(0), thost, ms, Θ), ex)
+    device_state(Θ) = Comrade.prepare_device(Samplers.initialize(Random.Xoshiro(0), thost, ms, Θ), ex)
     K = 3
     Θ0 = chains(K)
 
@@ -119,8 +119,8 @@ _move_chains(tpost, entries, Θ, draws) =
     # step and step_warmup compile once each; the warmup adapts on the device
     rng = Reactant.ReactantRNG(Reactant.to_rarray(UInt64[1, 2]))
     st0 = device_state(Θ0)
-    step = @compile assert_nonallocating = true CS.step(rng, tdev, ms, st0)
-    warmup = @compile CS.step_warmup(rng, tdev, ms, st0)
+    step = @compile assert_nonallocating = true Samplers.step(rng, tdev, ms, st0)
+    warmup = @compile Samplers.step_warmup(rng, tdev, ms, st0)
     Θ1, st1 = step(rng, tdev, ms, st0)
     @test typeof(st1) == typeof(st0) && Array(Θ1) != Θ0
     @test Array(st1.stats[1].proposed) == fill(3K, 2) && Array(st1.stats[2].proposed) == [2K]
@@ -133,11 +133,11 @@ _move_chains(tpost, entries, Θ, draws) =
     τ3 = Array(st3.τ[1])
     _, st4 = step(rng, tdev, ms, st3)
     @test Array(st4.τ[1]) == τ3 && Reactant.to_number(st4.adapted) == 2
-    @test CS.getparams(st4) === st4.θ
+    @test Samplers.getparams(st4) === st4.θ
 
     # the program does not grow with the number of chains
-    @test _hlo_ops(CS.step, rng, tdev, ms, device_state(chains(2))) ==
-        _hlo_ops(CS.step, rng, tdev, ms, device_state(chains(8)))
+    @test _hlo_ops(Samplers.step, rng, tdev, ms, device_state(chains(2))) ==
+        _hlo_ops(Samplers.step, rng, tdev, ms, device_state(chains(8)))
 end
 
 # Hyperpriors whose StdNormal transports compile with Reactant.

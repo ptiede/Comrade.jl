@@ -6,7 +6,7 @@
 # moves passes untested, so check that `geweke_accept` is not near zero.
 
 using LinearAlgebra: dot
-import ComradeSamplers
+using Comrade: Samplers
 
 """
     geweke_test(move, post, θs; space = nothing, rng = Random.default_rng(), τ = 0.1,
@@ -71,13 +71,13 @@ function geweke_test(ms::MoveSampler, tbase, idx, dirs; ngeweke, geweke_steps, k
     accepted, proposed = zeros(Int, length(ms.entries)), zeros(Int, length(ms.entries))
     moved = map(1:ngeweke) do _
         θ = prior_sample(rng, post)
-        state = ComradeSamplers.initialize(rng, tbase, ms, reshape(Comrade.inverse(tbase, θ), :, 1))
-        X = ComradeSamplers.getparams(state)
+        state = Samplers.initialize(rng, tbase, ms, reshape(Comrade.inverse(tbase, θ), :, 1))
+        X = Samplers.getparams(state)
         py = with_data(θ)
         for t in 1:geweke_steps
             t > 1 && (py = with_data(transform(tbase, vec(X))))
-            X, state = ComradeSamplers.step(rng, Comrade.TransformedVLBIPosterior(py, tbase.transform), ms, state)
-            stats = Tuple(ComradeSamplers.getstats(state))
+            X, state = Samplers.step(rng, Comrade.TransformedVLBIPosterior(py, tbase.transform), ms, state)
+            stats = Tuple(Samplers.getstats(state))
             accepted .+= map(s -> sum(s.accepted), stats)
             proposed .+= map(s -> sum(s.proposed), stats)
         end

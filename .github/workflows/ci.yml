@@ -39,8 +39,6 @@ jobs:
         with:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v3
-      - name: Develop ComradeSamplers
-        run: julia --project=. -e 'using Pkg; Pkg.develop(path = "lib/ComradeSamplers")'
       - uses: julia-actions/julia-buildpkg@v1
       - name: Run tests
         uses: julia-actions/julia-runtest@v1
@@ -52,39 +50,3 @@ jobs:
               token: ${{ secrets.CODECOV_TOKEN }}
               fail_ci_if_error: false  # or true if you want CI to fail when Codecov fails
               file: lcov.info
-
-  test-lib:
-    name: ${{ matrix.package }} - Julia ${{ matrix.version }}
-    permissions:
-      actions: write
-      contents: read
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        package:
-          - ComradeSamplers
-        version:
-          - 'lts'
-          - '1'
-    steps:
-      - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v3
-      - uses: julia-actions/julia-buildpkg@v1
-        with:
-          project: lib/${{ matrix.package }}
-      - uses: julia-actions/julia-runtest@v1
-        with:
-          project: lib/${{ matrix.package }}
-      - uses: julia-actions/julia-processcoverage@v1
-        with:
-          directories: lib/${{ matrix.package }}/src,lib/${{ matrix.package }}/ext
-      - uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: false
-          file: lcov.info
-          flags: ${{ matrix.package }}

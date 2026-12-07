@@ -1,10 +1,9 @@
 """
-    ComradeSamplers
+    Samplers
 
-The stepping interface shared by Comrade's samplers. This package declares the functions
-and their contract; samplers live in other packages and add methods to them. Nothing is
-exported: call the functions qualified (`ComradeSamplers.step`), since `step` would clash
-with `Base.step`.
+The stepping interface shared by Comrade's samplers. This module declares the functions
+and their contract; samplers add methods to them. Nothing is exported: call the functions
+qualified (`Samplers.step`), since `step` would clash with `Base.step`.
 
 A sampler implements
 
@@ -33,7 +32,7 @@ and may implement `step_warmup`, `warmup_done` and `getstats`, which have defaul
 
 `test_interface` (available after `using Test`) checks a sampler against this contract.
 """
-module ComradeSamplers
+module Samplers
 
 """
     initialize(rng, model, sampler, Θ) -> state
@@ -95,17 +94,18 @@ getstats(state) = NamedTuple()
     test_interface(rng, model, sampler, Θ0; nwarmup = 2, nsteps = 2)
 
 Run `sampler` on `model` from the `d × K` positions `Θ0` and test, in a `@testset`, that
-it follows the ComradeSamplers contract: every step returns a `(transition, state)` pair,
-positions stay `d × K` from `initialize` on, `warmup_done` returns a `Bool`, `getstats` a `NamedTuple`,
-`setparams!!` to `Θ0` reads back as `Θ0` and stepping continues afterward, and
-`setparams!!` with a wrong size throws a `DimensionMismatch`. The old state is never
+it follows the `Samplers` contract: every step returns a `(transition, state)` pair,
+positions stay `d × K` from `initialize` on, `warmup_done` returns a `Bool`, `getstats` a
+`NamedTuple`, `setparams!!` to `Θ0` reads back as `Θ0` and stepping continues afterward,
+and `setparams!!` with a wrong size throws a `DimensionMismatch`. The old state is never
 reused after a step. Requires `using Test`.
 """
 function test_interface end
 
 function __init__()
     Base.Experimental.register_error_hint(MethodError) do io, exc, _, _
-        if exc.f === test_interface && isnothing(Base.get_extension(@__MODULE__, :ComradeSamplersTestExt))
+        if exc.f === test_interface &&
+                isnothing(Base.get_extension(parentmodule(@__MODULE__), :ComradeTestExt))
             print(io, "\n`test_interface` is defined once the Test standard library is loaded: run `using Test`.")
         end
     end

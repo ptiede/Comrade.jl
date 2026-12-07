@@ -1,4 +1,4 @@
-# Moves as a ComradeSamplers sampler: `MoveSampler` and `MoveState`.
+# Moves as a `Samplers` sampler: `MoveSampler` and `MoveState`.
 
 export MoveSampler, MoveState, move_table
 
@@ -22,25 +22,25 @@ rejected.
 `sweeps`, `initial_scale` and `target_accept` take one value for all entries or a vector with
 one value per entry.
 
-It implements the ComradeSamplers stepping interface. The sampler holds only this
+It implements the [`Comrade.Samplers`](@ref) stepping interface. The sampler holds only this
 configuration; a [`MoveState`](@ref) holds the chains and everything a step changes. With
 `tpost` the transformed posterior the moves act on (its space must be `space`) and
-`import ComradeSamplers`:
+`using Comrade: Samplers`:
 
-    state = ComradeSamplers.initialize(rng, tpost, s, Θ)
-    θ, state = ComradeSamplers.step(rng, tpost, s, state)          # move
-    θ, state = ComradeSamplers.step_warmup(rng, tpost, s, state)   # move, then adapt
+    state = Samplers.initialize(rng, tpost, s, Θ)
+    θ, state = Samplers.step(rng, tpost, s, state)          # move
+    θ, state = Samplers.step_warmup(rng, tpost, s, state)   # move, then adapt
 
 `initialize` copies `Θ` and moves nothing. `Θ` and the returned `θ` are `d × K` matrices with one latent
 point per column, one column per chain. `step_warmup` adapts each member's step scale toward
 `target_accept` from its acceptance probability `min(1, exp(logα))` averaged over chains:
 after sweep `j` of an entry with `n` sweeps, `log τ` moves by
 `(α − target_accept) / (n·w + j)^0.6`, where `w` counts earlier `step_warmup` calls; the
-scale is then kept within `[1e-8, 10]`. `ComradeSamplers.warmup_done` is always `true`: the
+scale is then kept within `[1e-8, 10]`. `Samplers.warmup_done` is always `true`: the
 caller chooses how many `step_warmup` calls to make.
 
 To use the moves between the steps of another sampler, hand its chains over with
-`ComradeSamplers.setparams!!` and read them back with `ComradeSamplers.getparams`.
+`Samplers.setparams!!` and read them back with `Samplers.getparams`.
 """
 struct MoveSampler{E <: Tuple, S}
     entries::E
@@ -109,12 +109,12 @@ The state of a [`MoveSampler`](@ref): everything its steps change.
   - `τ`: the step scales of the members of each entry, a tuple of vectors (`NaN` for a
     [`SignStep`](@ref)).
   - `adapted`: the number of `step_warmup` calls so far.
-  - `stats`: the statistics of the last step, as `ComradeSamplers.getstats` returns them.
+  - `stats`: the statistics of the last step, as `Samplers.getstats` returns them.
 
-`ComradeSamplers.getparams(state)` returns `θ`, and `ComradeSamplers.setparams!!(tpost, state, Θ)`
+`Samplers.getparams(state)` returns `θ`, and `Samplers.setparams!!(tpost, state, Θ)`
 returns the state with the chains `Θ`, which must have the size of `θ`.
 
-`ComradeSamplers.getstats(state)` returns a `NamedTuple` with one entry per entry of the sampler,
+`Samplers.getstats(state)` returns a `NamedTuple` with one entry per entry of the sampler,
 keyed by its move name, each a `NamedTuple` of vectors over its members, summed over the
 last step's sweeps and chains: `proposed`, `accepted` and `sum_accept_prob`, the sum of the
 acceptance probabilities `min(1, exp(logα))`. With `keep_steps`, `per_step` also holds the
@@ -133,10 +133,10 @@ struct MoveState{T, S, N, St}
     stats::St
 end
 
-ComradeSamplers.getparams(state::MoveState) = state.θ
-ComradeSamplers.getstats(state::MoveState) = state.stats
+Samplers.getparams(state::MoveState) = state.θ
+Samplers.getstats(state::MoveState) = state.stats
 
-function ComradeSamplers.setparams!!(tpost, state::MoveState, Θ)
+function Samplers.setparams!!(tpost, state::MoveState, Θ)
     size(Θ) == size(state.θ) || throw(
         DimensionMismatch("the chains have size $(size(Θ)); the move state holds $(size(state.θ))")
     )
@@ -181,7 +181,7 @@ function _check_invariance(
     return abs(l1 - l0)
 end
 
-function ComradeSamplers.initialize(rng, tpost, s::MoveSampler, Θ)
+function Samplers.initialize(rng, tpost, s::MoveSampler, Θ)
     check_moves_space(s, tpost)
     Θ isa AbstractMatrix || throw(
         ArgumentError(
@@ -197,10 +197,10 @@ function ComradeSamplers.initialize(rng, tpost, s::MoveSampler, Θ)
     return MoveState(copy(Θ), τ, 0, stats)
 end
 
-ComradeSamplers.step(rng::AbstractRNG, tpost, s::MoveSampler, state::MoveState) =
+Samplers.step(rng::AbstractRNG, tpost, s::MoveSampler, state::MoveState) =
     move_step(rng, tpost, s, state; adapt = false)
 
-ComradeSamplers.step_warmup(rng::AbstractRNG, tpost, s::MoveSampler, state::MoveState) =
+Samplers.step_warmup(rng::AbstractRNG, tpost, s::MoveSampler, state::MoveState) =
     move_step(rng, tpost, s, state; adapt = true)
 
 function move_step(rng, tpost, s::MoveSampler, state::MoveState; adapt::Bool)
@@ -281,13 +281,13 @@ function step_stats(s::MoveSampler, results)
 end
 
 """
-    move_table(s::MoveSampler, state::MoveState; stats = ComradeSamplers.getstats(state)) -> String
+    move_table(s::MoveSampler, state::MoveState; stats = Samplers.getstats(state)) -> String
 
 A table of `stats` with one row per entry of `s`: its name, the proposals accepted and made
 over all members, the acceptance rate, and the geometric mean of the members' step scales in
 `state` (blank for a [`SignStep`](@ref)). Statistics of several steps can be added up first.
 """
-function move_table(s::MoveSampler, state::MoveState; stats = ComradeSamplers.getstats(state))
+function move_table(s::MoveSampler, state::MoveState; stats = Samplers.getstats(state))
     rows = map(s.entries, state.τ, Tuple(stats)) do e, τ, st
         nacc, nprop = sum(st.accepted), sum(st.proposed)
         scale = adapts_scale(step_distribution(e.moves)) ? @sprintf("%.3g", exp(sum(log, τ) / length(τ))) : ""

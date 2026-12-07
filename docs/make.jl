@@ -61,6 +61,7 @@ makedocs(;
             "ext/pigeons.md",
         ],
         "moves.md",
+        "samplers.md",
         "base_api.md",
         "api.md",
     ],

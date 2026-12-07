@@ -106,35 +106,34 @@ posterior it steps must all use the same latent space; a step throws an error ot
 
 ### Stepping
 
-A `MoveSampler` implements the stepping interface of the ComradeSamplers package (`step`,
-`step_warmup`, `getparams`, `setparams!!`, `getstats`); add ComradeSamplers to your
-environment to call it. The sampler holds only its configuration; the chains, the step scales
+A `MoveSampler` implements the [Sampler interface](@ref) (`Comrade.Samplers`: `initialize`,
+`step`, `step_warmup`, `getparams`, `setparams!!`, `getstats`). The sampler holds only its configuration; the chains, the step scales
 and the statistics of the last step are in a [`MoveState`](@ref):
 
 ```julia
 using Random
-import ComradeSamplers as CS
+using Comrade: Samplers
 
 rng = Random.default_rng()
 tpost = transport_to(post, sp)
 Θ0 = reduce(hcat, [prior_sample(rng, tpost) for _ in 1:4])
 
-state = CS.initialize(rng, tpost, ms, Θ0)
+state = Samplers.initialize(rng, tpost, ms, Θ0)
 for i in 1:1000
-    Θ, state = CS.step_warmup(rng, tpost, ms, state)
+    Θ, state = Samplers.step_warmup(rng, tpost, ms, state)
     i % 100 == 0 && @info "moves after warmup step $i\n" * move_table(ms, state)
 end
 for i in 1:1000
-    Θ, state = CS.step(rng, tpost, ms, state)
+    Θ, state = Samplers.step(rng, tpost, ms, state)
 end
 ```
 
 The chains are a `d × K` matrix with one latent point per column; a single chain is a
-`d × 1` matrix. `CS.initialize` moves nothing. Each step runs the entries in order on
+`d × 1` matrix. `Samplers.initialize` moves nothing. Each step runs the entries in order on
 every chain, each for its `sweeps`. A step writes the new chains, scales and statistics into
 the arrays of the state it is given and returns a state holding those arrays: use only the
-returned state, and copy `Θ` or `CS.getparams(state)` to keep them past the next step.
-`CS.initialize` copies `Θ0`, and `CS.setparams!!` copies the chains it is given, so
+returned state, and copy `Θ` or `Samplers.getparams(state)` to keep them past the next step.
+`Samplers.initialize` copies `Θ0`, and `Samplers.setparams!!` copies the chains it is given, so
 steps never overwrite the caller's arrays. A proposal with a NaN acceptance ratio is rejected.
 All chains draw their random numbers from `rng`.
 
@@ -145,28 +144,28 @@ toward `target_accept`, on the acceptance probability averaged over the chains (
 ### With another sampler
 
 Moves interleave with the steps of another sampler on the same chains: hand the sampler's
-positions to the move state with `CS.setparams!!`, step, and read the moved
-positions back with `CS.getparams`. A sampler that caches the log density or
+positions to the move state with `Samplers.setparams!!`, step, and read the moved
+positions back with `Samplers.getparams`. A sampler that caches the log density or
 gradient at the old positions must recompute them.
 
 ```julia
 function run_chains(ms, tpost, Θ0, rng; nwarmup, nsamples)
-    state = CS.initialize(rng, tpost, ms, Θ0)
-    Θ = CS.getparams(state)
+    state = Samplers.initialize(rng, tpost, ms, Θ0)
+    Θ = Samplers.getparams(state)
     for i in 1:(nwarmup + nsamples)
         Θ = my_sampler_step(Θ)
-        state = CS.setparams!!(tpost, state, Θ)
-        move = i <= nwarmup ? CS.step_warmup : CS.step
+        state = Samplers.setparams!!(tpost, state, Θ)
+        move = i <= nwarmup ? Samplers.step_warmup : Samplers.step
         Θ, state = move(rng, tpost, ms, state)
     end
     return Θ, state
 end
 ```
 
-With KineticSamplers loaded, its samplers implement the `CS` functions, so one loop runs
+With KineticSamplers loaded, its samplers implement the `Samplers` functions, so one loop runs
 both samplers on the same chains, a move step after each block of KineticSamplers steps;
 the moves adapt while KineticSamplers warms up.
-`CS.setparams!!` on a KineticSamplers state recomputes the log density and gradient at the
+`Samplers.setparams!!` on a KineticSamplers state recomputes the log density and gradient at the
 moved positions. The gradient of `tpost` needs Enzyme.
 
 ```julia
@@ -177,16 +176,16 @@ function run_chains(ms, tpost, Θ0, rng; nwarmup, nsamples)
     K = size(Θ0, 2)
     ks = KS.KineticSampler(KS.MCLMC(); adaptation = KS.PooledAdaptation(nwarmup))
     rngs = [Xoshiro(rand(rng, UInt)) for _ in 1:K]
-    kstate = CS.initialize(rngs, tpost, ks, Θ0)
-    mstate = CS.initialize(rng, tpost, ms, Θ0)
+    kstate = Samplers.initialize(rngs, tpost, ks, Θ0)
+    mstate = Samplers.initialize(rng, tpost, ms, Θ0)
     draws = []
     while length(draws) < nsamples
-        warm = !CS.warmup_done(ks, kstate)
-        step = warm ? CS.step_warmup : CS.step
+        warm = !Samplers.warmup_done(ks, kstate)
+        step = warm ? Samplers.step_warmup : Samplers.step
         transition, kstate = step(rngs, tpost, ks, kstate)
-        mstate = CS.setparams!!(tpost, mstate, CS.getparams(kstate))
+        mstate = Samplers.setparams!!(tpost, mstate, Samplers.getparams(kstate))
         _, mstate = step(rng, tpost, ms, mstate)
-        kstate = CS.setparams!!(tpost, kstate, CS.getparams(mstate))
+        kstate = Samplers.setparams!!(tpost, kstate, Samplers.getparams(mstate))
         warm || push!(draws, copy(transition))
     end
     return draws, kstate, mstate
@@ -201,13 +200,13 @@ their own programs.
 ### Reading the statistics
 
 ```julia
-stats = CS.getstats(state)
+stats = Samplers.getstats(state)
 stats.flux_gain.accepted ./ stats.flux_gain.proposed   # per-member acceptance rates
 state.τ                                                 # step scales of each entry
 print(move_table(ms, state))
 ```
 
-`CS.getstats` returns the statistics of the last step, one entry per entry of the
+`Samplers.getstats` returns the statistics of the last step, one entry per entry of the
 sampler keyed by its move name: `proposed`, `accepted` and `sum_accept_prob` (the summed
 acceptance probabilities), each a vector over the entry's members, summed over the step's
 sweeps and chains. With `keep_steps = true`, `per_step` also holds the `logα` and `accepted`
@@ -230,12 +229,12 @@ using Reactant
 
 ex = Comrade.ComradeBase.ReactantEx()
 tdev = transport_to(Comrade.prepare_device(post, ex), sp)
-state = CS.initialize(rng, tpost, ms, Θ0)  # on the host
+state = Samplers.initialize(rng, tpost, ms, Θ0)  # on the host
 state = Comrade.prepare_device(state, ex)
 drng = Reactant.ReactantRNG(Reactant.to_rarray(rand(rng, UInt64, 2)))
 
-step = @compile CS.step(drng, tdev, ms, state)
-warmup = @compile CS.step_warmup(drng, tdev, ms, state)
+step = @compile Samplers.step(drng, tdev, ms, state)
+warmup = @compile Samplers.step_warmup(drng, tdev, ms, state)
 for i in 1:1000
     Θ, state = warmup(drng, tdev, ms, state)
 end

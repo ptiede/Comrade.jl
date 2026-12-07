@@ -1,12 +1,12 @@
-module ComradeSamplersTestExt
+module ComradeTestExt
 
-using ComradeSamplers: ComradeSamplers, initialize, step, step_warmup, warmup_done, getparams,
+using Comrade.Samplers: Samplers, initialize, step, step_warmup, warmup_done, getparams,
     setparams!!, getstats
 using Test: @test, @testset, @test_throws
 
-function ComradeSamplers.test_interface(rng, model, sampler, Θ0; nwarmup = 2, nsteps = 2)
+function Samplers.test_interface(rng, model, sampler, Θ0; nwarmup = 2, nsteps = 2)
     d, K = size(Θ0)
-    @testset "ComradeSamplers interface: $(nameof(typeof(sampler)))" begin
+    @testset "Samplers interface: $(nameof(typeof(sampler)))" begin
         state = check_state(initialize(rng, model, sampler, Θ0), d, K)
         for _ in 1:nwarmup
             @test warmup_done(sampler, state) isa Bool

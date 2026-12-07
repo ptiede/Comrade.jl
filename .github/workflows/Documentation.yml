@@ -45,7 +45,7 @@ jobs:
         run: |
           julia --project=docs -e '
             using Pkg
-            Pkg.develop([PackageSpec(path = "lib/ComradeSamplers"), PackageSpec(path = pwd())])
+            Pkg.develop(PackageSpec(path=pwd()))
             Pkg.instantiate()'
       - name: Build ${{ matrix.tutorial }}
         env:
@@ -91,7 +91,7 @@ jobs:
         run: |
           julia --project=docs -e '
             using Pkg
-            Pkg.develop([PackageSpec(path = "lib/ComradeSamplers"), PackageSpec(path = pwd())])
+            Pkg.develop(PackageSpec(path=pwd()))
             Pkg.instantiate()'
       - name: Download tutorial markdown
         uses: actions/download-artifact@v8

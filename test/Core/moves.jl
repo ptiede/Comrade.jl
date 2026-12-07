@@ -22,12 +22,12 @@ struct _BadStep <: Comrade.AbstractMove end
 Comrade.step_distribution(::_BadStep) = :gaussian
 Comrade.move_name(::_BadStep) = "badstep"
 
-import ComradeSamplers as CS
+using Comrade: Samplers
 
 # The first state of the sampler `s` on the single chain `x`; `τ` replaces the step scales of
 # its first entry.
 function _move_state(s, tpost, x; τ = nothing)
-    st = CS.initialize(Random.Xoshiro(0), tpost, s, reshape(x, :, 1))
+    st = Samplers.initialize(Random.Xoshiro(0), tpost, s, reshape(x, :, 1))
     return isnothing(τ) ? st : Comrade.setproperties(st, (; τ = (float.(τ),)))
 end
 
@@ -219,14 +219,14 @@ _stack_prior() = (
         x0 = Comrade.inverse(tpost, θs[1])
         mp = MoveSampler(post, (prod,); space, sweeps = 100, keep_steps = true)
         st0 = _move_state(mp, tpost, x0; τ = [0.2, 0.3])
-        Θ1, st1 = CS.step(Random.Xoshiro(1), tpost, mp, st0)
-        r = only(CS.getstats(st1)).per_step
+        Θ1, st1 = Samplers.step(Random.Xoshiro(1), tpost, mp, st0)
+        r = only(Samplers.getstats(st1)).per_step
         @test keys(r) == (:logα, :accepted) && size(r.logα) == size(r.accepted) == (2, 100, 1)
         @test any(r.accepted) && !all(r.accepted)
         @test vec(Θ1) != x0 && st1.τ === st0.τ && st1.adapted == 0
         @test Comrade.loglikelihood(post, transform(tpost, vec(Θ1))) ≈ Comrade.loglikelihood(post, θs[1]) rtol = 1.0e-8
         @test Θ1 === st0.θ  # a step writes into the state it is given
-        @test CS.step(Random.Xoshiro(1), tpost, mp, _move_state(mp, tpost, x0; τ = [0.2, 0.3]))[1] == Θ1
+        @test Samplers.step(Random.Xoshiro(1), tpost, mp, _move_state(mp, tpost, x0; τ = [0.2, 0.3]))[1] == Θ1
 
         # `mh_step` makes the steps of `run_sweeps` one at a time from the same numbers
         for s in (prod, walk)
@@ -252,28 +252,28 @@ _stack_prior() = (
         # density; the walk's comes from the full log density
         for s in (prod, walk)
             ms1 = MoveSampler(post, (s,); space, initial_scale = 0.3, keep_steps = true)
-            _, s1 = CS.step(Random.Xoshiro(2), tpost, ms1, _move_state(ms1, tpost, x0))
+            _, s1 = Samplers.step(Random.Xoshiro(2), tpost, ms1, _move_state(ms1, tpost, x0))
             steps, _ = Comrade.step_draws(s, Random.Xoshiro(2), [0.3, 0.3], 1, 1)
             x′, _ = Comrade.propose_point(s[1], only(ms1.entries).blocks, x0, first(steps))
             ℓ0 = Comrade.logdensityof(tpost, x0)
-            @test first(only(CS.getstats(s1)).per_step.logα) ≈ Comrade.logdensityof(tpost, x′) - ℓ0 atol = 1.0e-9 * abs(ℓ0)
+            @test first(only(Samplers.getstats(s1)).per_step.logα) ≈ Comrade.logdensityof(tpost, x′) - ℓ0 atol = 1.0e-9 * abs(ℓ0)
         end
         mw = MoveSampler(post, (walk,); space, sweeps = 25, initial_scale = 0.05)
-        Θw, sw = CS.step(Random.Xoshiro(3), tpost, mw, _move_state(mw, tpost, x0))
-        @test sum(only(CS.getstats(sw)).accepted) > 0 && vec(Θw) != x0
+        Θw, sw = Samplers.step(Random.Xoshiro(3), tpost, mw, _move_state(mw, tpost, x0))
+        @test sum(only(Samplers.getstats(sw)).accepted) > 0 && vec(Θw) != x0
 
         # a single move runs as a stack of one member
         sa = MoveSampler(post, (_ProductMove(1, 2),); space, sweeps = 3, keep_steps = true)
         sb = MoveSampler(post, (StackedMove([_ProductMove(1, 2)]),); space, sweeps = 3, keep_steps = true)
-        xa, ta = CS.step(Random.Xoshiro(4), tpost, sa, _move_state(sa, tpost, x0))
-        xb, tb = CS.step(Random.Xoshiro(4), tpost, sb, _move_state(sb, tpost, x0))
+        xa, ta = Samplers.step(Random.Xoshiro(4), tpost, sa, _move_state(sa, tpost, x0))
+        xb, tb = Samplers.step(Random.Xoshiro(4), tpost, sb, _move_state(sb, tpost, x0))
         @test xa == xb && isequal(values(ta.stats), values(tb.stats)) && size(only(ta.stats).per_step.logα) == (1, 3, 1)
 
         # sign steps have no scale to adapt
         mf = MoveSampler(post, (sflip,); space, sweeps = 50)
         sf0 = _move_state(mf, tpost, x0)
-        Θf, sf = CS.step_warmup(Random.Xoshiro(2), tpost, mf, sf0)
-        @test 0 < only(only(CS.getstats(sf)).accepted) < 50
+        Θf, sf = Samplers.step_warmup(Random.Xoshiro(2), tpost, mf, sf0)
+        @test 0 < only(only(Samplers.getstats(sf)).accepted) < 50
         cv = CoordinateView(tpost)
         turns = (Comrade.value(cv, vec(Θf), @optic(_.sky.φ)) - Comrade.value(cv, x0, @optic(_.sky.φ))) / 2π
         @test isapprox(turns, round(turns); atol = 1.0e-8) && Θf[1:3] == x0[1:3]
@@ -286,9 +286,9 @@ _stack_prior() = (
         mpp = MoveSampler(post, (prod,); space = sp, sweeps = 5, initial_scale = 1.0)
         prng = Random.Xoshiro(31)
         nd = 300
-        sp3 = CS.initialize(prng, tstd, mpp, randn(prng, Comrade.dimension(tstd), nd))
+        sp3 = Samplers.initialize(prng, tstd, mpp, randn(prng, Comrade.dimension(tstd), nd))
         for _ in 1:3
-            _, sp3 = CS.step(prng, tstd, mpp, sp3)
+            _, sp3 = Samplers.step(prng, tstd, mpp, sp3)
         end
         moved = collect(eachcol(sp3.θ[1:3, :]))
         fresh = [randn(prng, 3) for _ in 1:nd]
@@ -311,7 +311,7 @@ _stack_prior() = (
         mp = MoveSampler(post, (prod,); space = sp, sweeps = 25, initial_scale = 8.0)
         st = _move_state(mp, tstd, Comrade.inverse(tstd, θs[2]))
         for _ in 1:20
-            _, st = CS.step_warmup(rng, tstd, mp, st)
+            _, st = Samplers.step_warmup(rng, tstd, mp, st)
         end
         @test st.adapted == 20 && all(τ -> 0.5 < τ < 5.0, only(st.τ))
     end
@@ -376,7 +376,7 @@ Comrade.propose(m::_TwiceMove, (a, b), read, u) = (Comrade.latent(a) .+ u, Comra
         shifted, _ = Comrade.propose_point(m, b, x, 1.0)
         @test Comrade.prior_change(b, shifted, x) > 10
         mb = MoveSampler(post, (m,); space, sweeps = 30)
-        back, _ = CS.step(Random.Xoshiro(12), view.tbase, mb, _move_state(mb, view.tbase, shifted))
+        back, _ = Samplers.step(Random.Xoshiro(12), view.tbase, mb, _move_state(mb, view.tbase, shifted))
         @test vec(back) ≈ x
     end
     @test_throws "is not a Gauss–Markov chain term with fitted hyperparameters" chain_hyper_moves(CoordinateView(post), @optic(_.instrument.gp))
@@ -422,35 +422,35 @@ Comrade.propose(m::_TwiceMove, (a, b), read, u) = (Comrade.latent(a) .+ u, Comra
         tflat = asflat(post)
         x0 = Comrade.inverse(tflat, θs[1])
         X0 = reshape(x0, :, 1)
-        st0 = CS.initialize(Random.Xoshiro(0), tflat, ms, X0)
-        @test CS.getparams(st0) == X0 && CS.getparams(st0) !== X0
+        st0 = Samplers.initialize(Random.Xoshiro(0), tflat, ms, X0)
+        @test Samplers.getparams(st0) == X0 && Samplers.getparams(st0) !== X0
         @test st0.τ[1] == [0.05] && all(isnan, st0.τ[2]) && st0.adapted == 0
-        @test keys(CS.getstats(st0)) == (:flux_gain, Symbol("phase_sheet[gp]"))
-        @test all(s -> iszero(s.proposed) && iszero(s.accepted) && iszero(s.sum_accept_prob), CS.getstats(st0))
-        X0 = copy(CS.getparams(st0))
-        Θ1, st1 = CS.step_warmup(Random.Xoshiro(1), tflat, ms, st0)
+        @test keys(Samplers.getstats(st0)) == (:flux_gain, Symbol("phase_sheet[gp]"))
+        @test all(s -> iszero(s.proposed) && iszero(s.accepted) && iszero(s.sum_accept_prob), Samplers.getstats(st0))
+        X0 = copy(Samplers.getparams(st0))
+        Θ1, st1 = Samplers.step_warmup(Random.Xoshiro(1), tflat, ms, st0)
         @test Θ1 != X0 && st1.adapted == 1
-        s = CS.getstats(st1)
+        s = Samplers.getstats(st1)
         @test s[1].proposed == [5] && s[2].proposed == fill(3, length(sheet))
         @test st1.τ[1] != [0.05] && st1.τ[2] === st0.τ[2]
         # the likelihood is invariant under both moves
         @test Comrade.loglikelihood(post, transform(tflat, vec(Θ1))) ≈ Comrade.loglikelihood(post, θs[1]) rtol = 1.0e-8
         # scales are frozen outside warmup
-        Θ2, st2 = CS.step(Random.Xoshiro(2), tflat, ms, st1)
+        Θ2, st2 = Samplers.step(Random.Xoshiro(2), tflat, ms, st1)
         @test st2.τ === st1.τ && st2.adapted == 1
         @test occursin(Regex("flux_gain\\s*│\\s*\\d+\\s*│\\s*5\\s*│"), move_table(ms, st2))
-        st3 = CS.setparams!!(tflat, st2, X0)
-        @test CS.getparams(st3) == X0 && CS.getparams(st3) !== X0 && st3.τ === st2.τ
-        @test_throws "the chains have size ($(length(x0)), 2); the move state holds ($(length(x0)), 1)" CS.setparams!!(tflat, st3, hcat(X0, X0))
-        CS.test_interface(Random.Xoshiro(5), tflat, ms, hcat(x0, x0))
-        @test CS.warmup_done(ms, st2)
+        st3 = Samplers.setparams!!(tflat, st2, X0)
+        @test Samplers.getparams(st3) == X0 && Samplers.getparams(st3) !== X0 && st3.τ === st2.τ
+        @test_throws "the chains have size ($(length(x0)), 2); the move state holds ($(length(x0)), 1)" Samplers.setparams!!(tflat, st3, hcat(X0, X0))
+        Samplers.test_interface(Random.Xoshiro(5), tflat, ms, hcat(x0, x0))
+        @test Samplers.warmup_done(ms, st2)
         # a step that accepts nothing leaves the chains unchanged
         never = CompensatedMove(
             "never", view, @optic(_.sky.f1), @optic(_.instrument.lg), (v, old, new, read) -> v;
             logdet = (vb, old, new, read) -> -Inf
         )
         mn = MoveSampler(post, (never,))
-        @test CS.step(Random.Xoshiro(7), tflat, mn, _move_state(mn, tflat, x0))[1] == reshape(x0, :, 1)
+        @test Samplers.step(Random.Xoshiro(7), tflat, mn, _move_state(mn, tflat, x0))[1] == reshape(x0, :, 1)
 
         # StdNormal: invariant moves are accepted without the likelihood
         vs = CoordinateView(post, sp)
@@ -461,8 +461,8 @@ Comrade.propose(m::_TwiceMove, (a, b), read, u) = (Comrade.latent(a) .+ u, Comra
         ss = _move_state(mss, tstd, Comrade.inverse(tstd, θs[1]))
         accepted = [0, 0]
         for k in 1:5
-            _, ss = CS.step_warmup(Random.Xoshiro(20 + k), tstd, mss, ss)
-            accepted .+= [sum(x.accepted) for x in CS.getstats(ss)]
+            _, ss = Samplers.step_warmup(Random.Xoshiro(20 + k), tstd, mss, ss)
+            accepted .+= [sum(x.accepted) for x in Samplers.getstats(ss)]
         end
         @test all(>(0), accepted)
         @test length(ss.τ[2]) == length(hm) && all(!=(0.1), ss.τ[2])
@@ -476,11 +476,11 @@ Comrade.propose(m::_TwiceMove, (a, b), read, u) = (Comrade.latent(a) .+ u, Comra
             idx = Comrade.coords(vs, @optic(_.instrument.lg))[[m.shift for m in hm]]
             prng = Random.Xoshiro(31)
             nd = 300
-            sp3 = CS.initialize(prng, tstd, msp, randn(prng, Comrade.dimension(tstd), nd))
+            sp3 = Samplers.initialize(prng, tstd, msp, randn(prng, Comrade.dimension(tstd), nd))
             naccepted = 0
             for _ in 1:3
-                _, sp3 = CS.step(prng, tstd, msp, sp3)
-                naccepted += sum(only(CS.getstats(sp3)).accepted)
+                _, sp3 = Samplers.step(prng, tstd, msp, sp3)
+                naccepted += sum(only(Samplers.getstats(sp3)).accepted)
             end
             @test naccepted > 0
             moved = collect(eachcol(sp3.θ[idx, :]))
@@ -491,11 +491,11 @@ Comrade.propose(m::_TwiceMove, (a, b), read, u) = (Comrade.latent(a) .+ u, Comra
 
         @test isnothing(Comrade._check_std_density(vs))
         @test_throws "the StdNormal log density is not the log-likelihood plus log N(x; 0, I)" Comrade._check_std_density(CoordinateView(post, nothing))
-        @test_throws "the moves act in the StdNormal space but the sampler samples the flat space" CS.initialize(
+        @test_throws "the moves act in the StdNormal space but the sampler samples the flat space" Samplers.initialize(
             rng, tflat, MoveSampler(post, (phase_sheet_moves(vs, @optic(_.instrument.gp))[2],); space = sp),
             reshape(x0, :, 1)
         )
-        @test_throws "the initial positions must be a d × K matrix" CS.initialize(rng, tflat, ms, x0)
+        @test_throws "the initial positions must be a d × K matrix" Samplers.initialize(rng, tflat, ms, x0)
         @test_throws "sweeps has 1 entries for 2 moves" MoveSampler(post, (fg, sheet); sweeps = [1])
         @test_throws "initial_scale has 3 entries for 2 moves" MoveSampler(post, (fg, sheet); initial_scale = [0.1, 0.1, 0.1])
         @test_throws "the initial_scale of move flux_gain must be positive, got nothing" MoveSampler(post, (fg, sheet); initial_scale = [nothing, 0.1])
@@ -508,22 +508,22 @@ Comrade.propose(m::_TwiceMove, (a, b), read, u) = (Comrade.latent(a) .+ u, Comra
         ms2 = MoveSampler(post, (fg, sheet); sweeps = [5, 3], keep_steps = true)
         Θ = reduce(hcat, [Comrade.inverse(tflat, θ) for θ in θs])
         K = size(Θ, 2)
-        s20 = CS.initialize(Random.Xoshiro(0), tflat, ms2, Θ)
-        Θ′, s2 = CS.step(Random.Xoshiro(9), tflat, ms2, s20)
+        s20 = Samplers.initialize(Random.Xoshiro(0), tflat, ms2, Θ)
+        Θ′, s2 = Samplers.step(Random.Xoshiro(9), tflat, ms2, s20)
         rng9 = Random.Xoshiro(9)
         draws = map((e, τ) -> Comrade.step_draws(e.moves, rng9, τ, e.sweeps, K), ms2.entries, s20.τ)
         for k in 1:K
             x = Θ[:, k]
-            for (e, (steps, logu), r) in zip(ms2.entries, draws, Tuple(CS.getstats(s2)))
+            for (e, (steps, logu), r) in zip(ms2.entries, draws, Tuple(Samplers.getstats(s2)))
                 x, rk = Comrade.run_sweeps(tflat, e.moves, e.blocks, x, steps[:, :, k], logu[:, :, k], e.sweeps)
                 @test isequal(r.per_step.logα[:, :, k], rk.logα) && r.per_step.accepted[:, :, k] == rk.accepted
             end
             @test Θ′[:, k] == x
         end
         @test Θ′ != Θ
-        @test [sum(x.proposed) for x in CS.getstats(s2)] == K .* [5, 3 * length(sheet)]
-        @test CS.getstats(s2)[2].proposed == fill(3K, length(sheet))
-        r1 = CS.getstats(s2)[1]
+        @test [sum(x.proposed) for x in Samplers.getstats(s2)] == K .* [5, 3 * length(sheet)]
+        @test Samplers.getstats(s2)[2].proposed == fill(3K, length(sheet))
+        r1 = Samplers.getstats(s2)[1]
         @test r1.accepted == vec(sum(r1.per_step.accepted; dims = (2, 3)))
         @test r1.sum_accept_prob ≈ vec(sum(Comrade.accept_prob.(r1.per_step.logα); dims = (2, 3)))
         @test occursin(Regex("flux_gain\\s*│\\s*\\d+\\s*│\\s*$(5K)\\s*│"), move_table(ms2, s2))

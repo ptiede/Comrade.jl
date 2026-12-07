@@ -1,8 +1,6 @@
-using ComradeSamplers
-using ComradeSamplers: initialize, step, step_warmup, warmup_done, getparams, setparams!!, getstats,
-    test_interface
-using KineticSamplers: KineticSampler, MCLMC, IsokineticParameters, PooledAdaptation
-using LogDensityProblems: LogDensityProblems
+using Comrade: Samplers
+using Comrade.Samplers: initialize, step, step_warmup, warmup_done, getparams, setparams!!,
+    getstats, test_interface
 using Random
 using Test
 
@@ -16,11 +14,11 @@ struct RandomWalkState{M <: AbstractMatrix, A <: AbstractVector{Bool}}
     accepted::A
 end
 
-function ComradeSamplers.initialize(rng, model, ::RandomWalk, Θ)
+function Samplers.initialize(rng, model, ::RandomWalk, Θ)
     return RandomWalkState(copy(Θ), fill(false, size(Θ, 2)))
 end
 
-function ComradeSamplers.step(rng, model, s::RandomWalk, state)
+function Samplers.step(rng, model, s::RandomWalk, state)
     for (k, θ) in zip(eachindex(state.accepted), eachcol(state.Θ))
         θ′ = θ .+ s.scale .* randn(rng, length(θ))
         state.accepted[k] = log(rand(rng)) < model(θ′) - model(θ)
@@ -29,10 +27,10 @@ function ComradeSamplers.step(rng, model, s::RandomWalk, state)
     return state.Θ, state
 end
 
-ComradeSamplers.getparams(state::RandomWalkState) = state.Θ
-ComradeSamplers.getstats(state::RandomWalkState) = (; accepted = count(state.accepted))
+Samplers.getparams(state::RandomWalkState) = state.Θ
+Samplers.getstats(state::RandomWalkState) = (; accepted = count(state.accepted))
 
-function ComradeSamplers.setparams!!(model, state::RandomWalkState, Θ)
+function Samplers.setparams!!(model, state::RandomWalkState, Θ)
     state.Θ .= Θ
     return state
 end
@@ -42,10 +40,10 @@ struct Lenient end
 struct LenientState{M}
     Θ::M
 end
-ComradeSamplers.initialize(rng, model, ::Lenient, Θ) = LenientState(copy(Θ))
-ComradeSamplers.step(rng, model, ::Lenient, state) = nothing, state
-ComradeSamplers.getparams(state::LenientState) = state.Θ
-ComradeSamplers.setparams!!(model, ::LenientState, Θ) = LenientState(Θ)
+Samplers.initialize(rng, model, ::Lenient, Θ) = LenientState(copy(Θ))
+Samplers.step(rng, model, ::Lenient, state) = nothing, state
+Samplers.getparams(state::LenientState) = state.Θ
+Samplers.setparams!!(model, ::LenientState, Θ) = LenientState(Θ)
 
 # Records results instead of reporting them, so failing checks can be inspected.
 struct RecordingTestSet <: Test.AbstractTestSet
@@ -63,14 +61,7 @@ flat_results(result) = [result]
 
 stdnormal(θ) = -sum(abs2, θ) / 2
 
-struct StdNormal
-    d::Int
-end
-LogDensityProblems.capabilities(::Type{StdNormal}) = LogDensityProblems.LogDensityOrder{1}()
-LogDensityProblems.dimension(ℓ::StdNormal) = ℓ.d
-LogDensityProblems.logdensity_and_gradient(::StdNormal, θ) = (stdnormal(θ), -θ)
-
-@testset "ComradeSamplers" begin
+@testset "Samplers" begin
     @testset "defaults" begin
         rng = Xoshiro(1)
         s = RandomWalk(0.5)
@@ -89,15 +80,6 @@ LogDensityProblems.logdensity_and_gradient(::StdNormal, θ) = (stdnormal(θ), -�
         test_interface(Xoshiro(3), stdnormal, RandomWalk(0.5), randn(Xoshiro(4), 3, 1); nwarmup = 0)
     end
 
-    @testset "KineticSamplers" begin
-        d, K = 3, 4
-        Θ0 = randn(Xoshiro(7), d, K)
-        fixed = KineticSampler(MCLMC(); adaptation = IsokineticParameters(0.4, 1.5, ones(d)), n = 10)
-        pooled = KineticSampler(MCLMC(); adaptation = PooledAdaptation(3000; block = 10))
-        test_interface(Xoshiro.(1:K), StdNormal(d), fixed, Θ0)
-        test_interface(Xoshiro.(1:K), StdNormal(d), pooled, Θ0; nwarmup = 2)
-    end
-
     @testset "conformance failures are reported" begin
         ts = @testset RecordingTestSet "lenient" begin
             test_interface(Xoshiro(5), stdnormal, Lenient(), randn(Xoshiro(6), 3, 2))
@@ -108,8 +90,7 @@ LogDensityProblems.logdensity_and_gradient(::StdNormal, θ) = (stdnormal(θ), -�
     end
 
     @testset "error hint without Test" begin
-        ext = Base.get_extension(ComradeSamplers, :ComradeSamplersTestExt)
-        @test !isnothing(ext)
+        @test !isnothing(Base.get_extension(Comrade, :ComradeTestExt))
         msg = sprint(Base.showerror, MethodError(test_interface, (1,)))
         @test !occursin("using Test", msg)
     end
