@@ -1,6 +1,8 @@
 using ComradeSamplers
 using ComradeSamplers: initialize, step, step_warmup, warmup_done, getparams, setparams!!, getstats,
     test_interface
+using KineticSamplers: KineticSampler, MCLMC, IsokineticParameters, PooledAdaptation
+using LogDensityProblems: LogDensityProblems
 using Random
 using Test
 
@@ -61,6 +63,13 @@ flat_results(result) = [result]
 
 stdnormal(θ) = -sum(abs2, θ) / 2
 
+struct StdNormal
+    d::Int
+end
+LogDensityProblems.capabilities(::Type{StdNormal}) = LogDensityProblems.LogDensityOrder{1}()
+LogDensityProblems.dimension(ℓ::StdNormal) = ℓ.d
+LogDensityProblems.logdensity_and_gradient(::StdNormal, θ) = (stdnormal(θ), -θ)
+
 @testset "ComradeSamplers" begin
     @testset "defaults" begin
         rng = Xoshiro(1)
@@ -78,6 +87,15 @@ stdnormal(θ) = -sum(abs2, θ) / 2
     @testset "conformance" begin
         test_interface(Xoshiro(3), stdnormal, RandomWalk(0.5), randn(Xoshiro(4), 3, 4))
         test_interface(Xoshiro(3), stdnormal, RandomWalk(0.5), randn(Xoshiro(4), 3, 1); nwarmup = 0)
+    end
+
+    @testset "KineticSamplers" begin
+        d, K = 3, 4
+        Θ0 = randn(Xoshiro(7), d, K)
+        fixed = KineticSampler(MCLMC(); adaptation = IsokineticParameters(0.4, 1.5, ones(d)), n = 10)
+        pooled = KineticSampler(MCLMC(); adaptation = PooledAdaptation(3000; block = 10))
+        test_interface(Xoshiro.(1:K), StdNormal(d), fixed, Θ0)
+        test_interface(Xoshiro.(1:K), StdNormal(d), pooled, Θ0; nwarmup = 2)
     end
 
     @testset "conformance failures are reported" begin

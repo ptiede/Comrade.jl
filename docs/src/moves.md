@@ -163,21 +163,40 @@ function run_chains(ms, tpost, Θ0, rng; nwarmup, nsamples)
 end
 ```
 
-With KineticSamplers, the chains continue from the moved positions with
-`reposition_chains`, which keeps each chain's velocity:
+With KineticSamplers loaded, its samplers implement the `CS` functions, so one loop runs
+both samplers on the same chains, a move step after each block of KineticSamplers steps;
+the moves adapt while KineticSamplers warms up.
+`CS.setparams!!` on a KineticSamplers state recomputes the log density and gradient at the
+moved positions. The gradient of `tpost` needs Enzyme.
 
 ```julia
 import KineticSamplers as KS
+using Enzyme
 
-function moved(chains, state, adapt)
-    state = CS.setparams!!(tpost, state, chains.state.θ)
-    move = adapt ? CS.step_warmup : CS.step
-    Θ, state = move(rng, tpost, ms, state)
-    return KS.reposition_chains(target, alg, chains, Θ), state
+function run_chains(ms, tpost, Θ0, rng; nwarmup, nsamples)
+    K = size(Θ0, 2)
+    ks = KS.KineticSampler(KS.MCLMC(); adaptation = KS.PooledAdaptation(nwarmup))
+    rngs = [Xoshiro(rand(rng, UInt)) for _ in 1:K]
+    kstate = CS.initialize(rngs, tpost, ks, Θ0)
+    mstate = CS.initialize(rng, tpost, ms, Θ0)
+    draws = []
+    while length(draws) < nsamples
+        warm = !CS.warmup_done(ks, kstate)
+        step = warm ? CS.step_warmup : CS.step
+        transition, kstate = step(rngs, tpost, ks, kstate)
+        mstate = CS.setparams!!(tpost, mstate, CS.getparams(kstate))
+        _, mstate = step(rng, tpost, ms, mstate)
+        kstate = CS.setparams!!(tpost, kstate, CS.getparams(mstate))
+        warm || push!(draws, copy(transition))
+    end
+    return draws, kstate, mstate
 end
 ```
 
-Here `target` is a `KS.Target` of `tpost` on the host.
+Each transition holds the positions of the block's KineticSamplers steps, `d × n × K`; the
+move step comes after them. On a device, compile the `MoveSampler` steps as in
+[On a device](@ref) but call the KineticSamplers steps directly: they compile
+their own programs.
 
 ### Reading the statistics
 
