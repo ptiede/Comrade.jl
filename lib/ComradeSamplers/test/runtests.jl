@@ -1,5 +1,5 @@
 using ComradeSamplers
-using ComradeSamplers: step, step_warmup, warmup_done, getparams, setparams!!, getstats,
+using ComradeSamplers: initialize, step, step_warmup, warmup_done, getparams, setparams!!, getstats,
     test_interface
 using Random
 using Test
@@ -14,8 +14,8 @@ struct RandomWalkState{M <: AbstractMatrix, A <: AbstractVector{Bool}}
     accepted::A
 end
 
-function ComradeSamplers.step(rng, model, ::RandomWalk; initial_params)
-    return nothing, RandomWalkState(copy(initial_params), fill(false, size(initial_params, 2)))
+function ComradeSamplers.initialize(rng, model, ::RandomWalk, Θ)
+    return RandomWalkState(copy(Θ), fill(false, size(Θ, 2)))
 end
 
 function ComradeSamplers.step(rng, model, s::RandomWalk, state)
@@ -40,7 +40,7 @@ struct Lenient end
 struct LenientState{M}
     Θ::M
 end
-ComradeSamplers.step(rng, model, ::Lenient; initial_params) = nothing, LenientState(copy(initial_params))
+ComradeSamplers.initialize(rng, model, ::Lenient, Θ) = LenientState(copy(Θ))
 ComradeSamplers.step(rng, model, ::Lenient, state) = nothing, state
 ComradeSamplers.getparams(state::LenientState) = state.Θ
 ComradeSamplers.setparams!!(model, ::LenientState, Θ) = LenientState(Θ)
@@ -65,7 +65,7 @@ stdnormal(θ) = -sum(abs2, θ) / 2
     @testset "defaults" begin
         rng = Xoshiro(1)
         s = RandomWalk(0.5)
-        _, state = step(rng, stdnormal, s; initial_params = zeros(3, 2))
+        state = initialize(rng, stdnormal, s, zeros(3, 2))
         @test warmup_done(s, state)
         @test getstats(nothing) == NamedTuple()
 

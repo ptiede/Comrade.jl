@@ -6,7 +6,7 @@ contract only; samplers (for example Comrade's `MoveSampler`) add methods to the
 ```julia
 import ComradeSamplers as CS
 
-_, state = CS.step(rng, model, sampler; initial_params = Θ0)   # Θ0 is d × K
+state = CS.initialize(rng, model, sampler, Θ0)                 # Θ0 is d × K
 while !CS.warmup_done(sampler, state)
     _, state = CS.step_warmup(rng, model, sampler, state)
 end
@@ -18,7 +18,7 @@ end
 
 | Function | Required | Default |
 |---|---|---|
-| `step(rng, model, sampler; initial_params)` | yes | |
+| `initialize(rng, model, sampler, Θ)` | yes | |
 | `step(rng, model, sampler, state)` | yes | |
 | `getparams(state)` | yes | |
 | `setparams!!(model, state, Θ)` | yes | |
@@ -30,7 +30,8 @@ A step and `setparams!!` may reuse the state passed in; use only the returned st
 transition or a `getparams` result may share memory with the state until the next call
 that takes it. To continue with another sampler, start it at
 `copy(getparams(state))`. Positions are `d × K` arrays (one column per chain) on any
-backend. See the module docstring (`?ComradeSamplers`) for the full contract.
+backend; each sampler documents how its steps run on a device (compiled by the caller
+or compiling themselves). See the module docstring (`?ComradeSamplers`) for the full contract.
 
 To check a sampler against the contract, in its tests:
 

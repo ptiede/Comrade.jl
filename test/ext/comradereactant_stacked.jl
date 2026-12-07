@@ -97,7 +97,7 @@ _move_chains(tpost, entries, Θ, draws) =
     mv = StackedMove([_DirectionMove([1.0, 0.0, 0.0, 0.0]), _DirectionMove([0.0, 0.5, 0.5, 0.0])])
     ms = MoveSampler(post_cpu, (mv, _WalkMove(4)); sweeps = [3, 2], keep_steps = true)
     chains(K) = reduce(hcat, [Comrade.inverse(thost, prior_sample(Random.Xoshiro(k), post_cpu)) for k in 1:K])
-    device_state(Θ) = Comrade.prepare_device(last(CS.step(Random.Xoshiro(0), thost, ms; initial_params = Θ)), ex)
+    device_state(Θ) = Comrade.prepare_device(CS.initialize(Random.Xoshiro(0), thost, ms, Θ), ex)
     K = 3
     Θ0 = chains(K)
 

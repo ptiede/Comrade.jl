@@ -27,11 +27,11 @@ configuration; a [`MoveState`](@ref) holds the chains and everything a step chan
 `tpost` the transformed posterior the moves act on (its space must be `space`) and
 `import ComradeSamplers`:
 
-    θ, state = ComradeSamplers.step(rng, tpost, s; initial_params = Θ)
+    state = ComradeSamplers.initialize(rng, tpost, s, Θ)
     θ, state = ComradeSamplers.step(rng, tpost, s, state)          # move
     θ, state = ComradeSamplers.step_warmup(rng, tpost, s, state)   # move, then adapt
 
-The first call moves nothing. `Θ` and the returned `θ` are `d × K` matrices with one latent
+`initialize` copies `Θ` and moves nothing. `Θ` and the returned `θ` are `d × K` matrices with one latent
 point per column, one column per chain. `step_warmup` adapts each member's step scale toward
 `target_accept` from its acceptance probability `min(1, exp(logα))` averaged over chains:
 after sweep `j` of an entry with `n` sweeps, `log τ` moves by
@@ -119,7 +119,7 @@ keyed by its move name, each a `NamedTuple` of vectors over its members, summed 
 last step's sweeps and chains: `proposed`, `accepted` and `sum_accept_prob`, the sum of the
 acceptance probabilities `min(1, exp(logα))`. With `keep_steps`, `per_step` also holds the
 `logα` and `accepted` of every step, as arrays indexed by member, sweep and chain. The
-statistics of the first `step` are zero. [`move_table`](@ref) formats them.
+statistics of a state from `initialize` are zero. [`move_table`](@ref) formats them.
 
 A step writes into the arrays of the state it is given and returns a state holding the same
 arrays, so the old state must not be used afterward; on a device this lets the compiled step
@@ -181,12 +181,11 @@ function _check_invariance(
     return abs(l1 - l0)
 end
 
-function ComradeSamplers.step(rng::AbstractRNG, tpost, s::MoveSampler; initial_params = nothing)
+function ComradeSamplers.initialize(rng, tpost, s::MoveSampler, Θ)
     check_moves_space(s, tpost)
-    Θ = initial_params
     Θ isa AbstractMatrix || throw(
         ArgumentError(
-            "initial_params must be a d × K matrix of latent points, one column per chain, got $(typeof(Θ))"
+            "the initial positions must be a d × K matrix of latent points, one column per chain, got $(typeof(Θ))"
         )
     )
     τ = map(e -> fill(e.initial_scale, length(e.moves)), s.entries)
@@ -195,8 +194,7 @@ function ComradeSamplers.step(rng::AbstractRNG, tpost, s::MoveSampler; initial_p
         return (; logα = fill(NaN, dims), accepted = fill(false, dims))
     end
     stats = map(st -> merge(st, (; proposed = zero(st.proposed))), step_stats(s, unstepped))
-    θ = copy(Θ)
-    return θ, MoveState(θ, τ, 0, stats)
+    return MoveState(copy(Θ), τ, 0, stats)
 end
 
 ComradeSamplers.step(rng::AbstractRNG, tpost, s::MoveSampler, state::MoveState) =

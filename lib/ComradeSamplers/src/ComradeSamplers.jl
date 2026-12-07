@@ -8,7 +8,7 @@ with `Base.step`.
 
 A sampler implements
 
-  - `step(rng, model, sampler; initial_params)` and `step(rng, model, sampler, state)`,
+  - `initialize(rng, model, sampler, Θ)` and `step(rng, model, sampler, state)`,
   - `getparams(state)` and `setparams!!(model, state, Θ)`,
 
 and may implement `step_warmup`, `warmup_done` and `getstats`, which have defaults.
@@ -17,6 +17,9 @@ and may implement `step_warmup`, `warmup_done` and `getstats`, which have defaul
 
   - **Positions** are `d × K` arrays, one column per chain, on whatever backend the sampler
     runs (a host `Array`, a device array, ...). A single chain is `d × 1`.
+  - **Running on a device** is the sampler's to document. A sampler may expect the caller
+    to compile its steps (e.g. with `Reactant.@compile`) or may compile its own programs,
+    in which case the caller calls its steps directly.
   - **`rng`** is whatever the sampler documents, e.g. one generator for all chains or one
     per chain.
   - **Memory may be reused.** A step may reuse the state it is given: after
@@ -26,20 +29,26 @@ and may implement `step_warmup`, `warmup_done` and `getstats`, which have defaul
     keep them.
   - **Handing chains to another sampler** needs no extra function: start the other
     sampler from the current positions,
-    `step(rng, model, other; initial_params = copy(getparams(state)))`.
+    `initialize(rng, model, other, copy(getparams(state)))`.
 
 `test_interface` (available after `using Test`) checks a sampler against this contract.
 """
 module ComradeSamplers
 
 """
-    step(rng, model, sampler; initial_params) -> (transition, state)
+    initialize(rng, model, sampler, Θ) -> state
+
+The state of `sampler` with its chains at the positions `Θ` (`d × K`). `getparams` and
+`getstats` work on it.
+"""
+function initialize end
+
+"""
     step(rng, model, sampler, state) -> (transition, state)
 
-Take one step of `sampler` on `model` and return what the step produced (`transition`,
-whose content the sampler documents) and the new state. The first form starts the chains
-at `initial_params` (`d × K`). The second form may reuse `state`, which must not be used
-afterward.
+Take one step of `sampler` on `model` from `state` and return what the step produced
+(`transition`, whose content the sampler documents) and the new state. `state` may be
+reused and must not be used afterward.
 """
 function step end
 
@@ -87,7 +96,7 @@ getstats(state) = NamedTuple()
 
 Run `sampler` on `model` from the `d × K` positions `Θ0` and test, in a `@testset`, that
 it follows the ComradeSamplers contract: every step returns a `(transition, state)` pair,
-positions stay `d × K`, `warmup_done` returns a `Bool`, `getstats` a `NamedTuple`,
+positions stay `d × K` from `initialize` on, `warmup_done` returns a `Bool`, `getstats` a `NamedTuple`,
 `setparams!!` to `Θ0` reads back as `Θ0` and stepping continues afterward, and
 `setparams!!` with a wrong size throws a `DimensionMismatch`. The old state is never
 reused after a step. Requires `using Test`.

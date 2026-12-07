@@ -1,13 +1,13 @@
 module ComradeSamplersTestExt
 
-using ComradeSamplers: ComradeSamplers, step, step_warmup, warmup_done, getparams,
+using ComradeSamplers: ComradeSamplers, initialize, step, step_warmup, warmup_done, getparams,
     setparams!!, getstats
 using Test: @test, @testset, @test_throws
 
 function ComradeSamplers.test_interface(rng, model, sampler, Θ0; nwarmup = 2, nsteps = 2)
     d, K = size(Θ0)
     @testset "ComradeSamplers interface: $(nameof(typeof(sampler)))" begin
-        state = check_step(step(rng, model, sampler; initial_params = Θ0), d, K)
+        state = check_state(initialize(rng, model, sampler, Θ0), d, K)
         for _ in 1:nwarmup
             @test warmup_done(sampler, state) isa Bool
             state = check_step(step_warmup(rng, model, sampler, state), d, K)
@@ -27,7 +27,10 @@ end
 
 function check_step(result, d, K)
     @test result isa Tuple{Any, Any}
-    _, state = result
+    return check_state(last(result), d, K)
+end
+
+function check_state(state, d, K)
     @test size(getparams(state)) == (d, K)
     @test getstats(state) isa NamedTuple
     return state

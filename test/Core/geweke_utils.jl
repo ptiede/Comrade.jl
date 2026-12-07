@@ -71,7 +71,8 @@ function geweke_test(ms::MoveSampler, tbase, idx, dirs; ngeweke, geweke_steps, k
     accepted, proposed = zeros(Int, length(ms.entries)), zeros(Int, length(ms.entries))
     moved = map(1:ngeweke) do _
         θ = prior_sample(rng, post)
-        X, state = ComradeSamplers.step(rng, tbase, ms; initial_params = reshape(Comrade.inverse(tbase, θ), :, 1))
+        state = ComradeSamplers.initialize(rng, tbase, ms, reshape(Comrade.inverse(tbase, θ), :, 1))
+        X = ComradeSamplers.getparams(state)
         py = with_data(θ)
         for t in 1:geweke_steps
             t > 1 && (py = with_data(transform(tbase, vec(X))))

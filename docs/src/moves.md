@@ -119,7 +119,7 @@ rng = Random.default_rng()
 tpost = transport_to(post, sp)
 Θ0 = reduce(hcat, [prior_sample(rng, tpost) for _ in 1:4])
 
-Θ, state = CS.step(rng, tpost, ms; initial_params = Θ0)
+state = CS.initialize(rng, tpost, ms, Θ0)
 for i in 1:1000
     Θ, state = CS.step_warmup(rng, tpost, ms, state)
     i % 100 == 0 && @info "moves after warmup step $i\n" * move_table(ms, state)
@@ -130,11 +130,11 @@ end
 ```
 
 The chains are a `d × K` matrix with one latent point per column; a single chain is a
-`d × 1` matrix. The first `step` moves nothing. Each further step runs the entries in order on
+`d × 1` matrix. `CS.initialize` moves nothing. Each step runs the entries in order on
 every chain, each for its `sweeps`. A step writes the new chains, scales and statistics into
 the arrays of the state it is given and returns a state holding those arrays: use only the
-returned state, and copy `Θ` or `CS.getparams(state)` to keep them past the next step. The
-first `step` copies `initial_params`, and `CS.setparams!!` copies the chains it is given, so
+returned state, and copy `Θ` or `CS.getparams(state)` to keep them past the next step.
+`CS.initialize` copies `Θ0`, and `CS.setparams!!` copies the chains it is given, so
 steps never overwrite the caller's arrays. A proposal with a NaN acceptance ratio is rejected.
 All chains draw their random numbers from `rng`.
 
@@ -151,7 +151,8 @@ gradient at the old positions must recompute them.
 
 ```julia
 function run_chains(ms, tpost, Θ0, rng; nwarmup, nsamples)
-    Θ, state = CS.step(rng, tpost, ms; initial_params = Θ0)
+    state = CS.initialize(rng, tpost, ms, Θ0)
+    Θ = CS.getparams(state)
     for i in 1:(nwarmup + nsamples)
         Θ = my_sampler_step(Θ)
         state = CS.setparams!!(tpost, state, Θ)
@@ -210,7 +211,7 @@ using Reactant
 
 ex = Comrade.ComradeBase.ReactantEx()
 tdev = transport_to(Comrade.prepare_device(post, ex), sp)
-_, state = CS.step(rng, tpost, ms; initial_params = Θ0)  # on the host
+state = CS.initialize(rng, tpost, ms, Θ0)  # on the host
 state = Comrade.prepare_device(state, ex)
 drng = Reactant.ReactantRNG(Reactant.to_rarray(rand(rng, UInt64, 2)))
 
