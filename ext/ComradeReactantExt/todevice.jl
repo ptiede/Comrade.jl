@@ -179,9 +179,7 @@ end
 # over the devices that hold those points.
 function _placedual(g::VLBISkyModels.FourierDualDomain, ::ShardLayout, vis::StructuredDomain)
     img = ComradeBase.imgdomain(g)
-    host = DD.rebuild(
-        vis; coords = map(_tohost, ComradeBase.coords(vis)), executor = ComradeBase.executor(ComradeBase.visdomain(g))
-    )
+    host = DD.rebuild(vis; coords = map(_tohost, ComradeBase.coords(vis)))
     alg = _devicealg(VLBISkyModels.algorithm(g), eltype(img))
     blocked = ComradeBase.executor(vis).layout
     return todevice(VLBISkyModels.FourierDualDomain(img, host, alg), ShardLayout(blocked.mesh; Rec = blocked.axes.Rec))
