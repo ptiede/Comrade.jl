@@ -63,6 +63,7 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 VLBIFiles = "c1ebf4c8-f9d4-409a-8daf-7009448f4e6e"
 
 [extensions]
+ComradeAbstractMCMCExt = "AbstractMCMC"
 ComradeAdvancedHMCExt = ["AdvancedHMC", "AbstractMCMC"]
 ComradeDynestyExt = "Dynesty"
 ComradeEnzymeExt = "Enzyme"
@@ -77,7 +78,7 @@ ComradeTestExt = "Test"
 ComradeVLBIFilesExt = "VLBIFiles"
 
 [compat]
-AbstractMCMC = "3, 4, 5"
+AbstractMCMC = "5.9"
 Accessors = "0.1"
 Adapt = "4"
 AdvancedHMC = "0.6, 0.7, 0.8"

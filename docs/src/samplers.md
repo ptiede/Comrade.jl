@@ -2,7 +2,8 @@
 
 `Comrade.Samplers` declares the stepping interface shared by Comrade's samplers: the
 functions and their contract only. Samplers add methods to them, for example
-[`MoveSampler`](@ref) and, once KineticSamplers is loaded, `KineticSamplers.KineticSampler`.
+[`MoveSampler`](@ref), `KineticSamplers.KineticSampler` once KineticSamplers is loaded,
+and any AbstractMCMC sampler once AbstractMCMC is loaded (see below).
 Nothing is exported; call the functions qualified, since `step` would clash with
 `Base.step`.
 
@@ -58,6 +59,28 @@ To check a sampler against the contract, in its tests:
 ```julia
 using Comrade, Test
 Comrade.Samplers.test_interface(rng, model, sampler, Θ0)
+```
+
+## AbstractMCMC samplers
+
+Once AbstractMCMC is loaded (AdvancedHMC loads it), every `AbstractMCMC.AbstractSampler`
+implements the interface by running K independent chains, one per column of `Θ`, on the
+host. The model is any LogDensityProblems object, such as a transformed posterior, and is
+wrapped in `AbstractMCMC.LogDensityModel`; `rng` is a vector of K generators. The sampler
+must implement `AbstractMCMC.getparams`, `setparams!!` and `getstats`. `initialize`
+returns the chains at `Θ`, a transition is the vector of the chains' AbstractMCMC
+transitions, and `getstats` gives each statistic as a vector over chains. Keywords of
+`step` and `step_warmup` go to every chain's AbstractMCMC step. AdvancedHMC adapts only
+when it is told the warmup length:
+
+```julia
+using AdvancedHMC: NUTS
+
+rngs = Xoshiro.(1:K)
+state = Samplers.initialize(rngs, tpost, NUTS(0.8), Θ0)
+for i in 1:nadapts
+    _, state = Samplers.step_warmup(rngs, tpost, NUTS(0.8), state; n_adapts = nadapts)
+end
 ```
 
 ## Reference
