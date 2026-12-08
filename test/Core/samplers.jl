@@ -1,6 +1,6 @@
 using Comrade: Samplers
-using Comrade.Samplers: initialize, step, step_warmup, warmup_done, getparams, setparams!!,
-    getstats, test_interface
+using Comrade.Samplers: initialize, step, step_warmup, adapt!!, warmup_done, getparams,
+    setparams!!, getstats, test_interface
 using Random
 using Test
 
@@ -32,6 +32,37 @@ Samplers.getstats(state::RandomWalkState) = (; accepted = count(state.accepted))
 
 function Samplers.setparams!!(model, state::RandomWalkState, Θ)
     state.Θ .= Θ
+    return state
+end
+
+# A random walk whose warmup steps must each be followed by `adapt!!`.
+struct HostAdapted
+    walk::RandomWalk
+end
+
+mutable struct HostAdaptedState{S}
+    walk::S
+    pending::Bool
+end
+
+Samplers.initialize(rng, model, s::HostAdapted, Θ) =
+    HostAdaptedState(initialize(rng, model, s.walk, Θ), false)
+function Samplers.step(rng, model, s::HostAdapted, state)
+    transition, state.walk = step(rng, model, s.walk, state.walk)
+    return transition, state
+end
+function Samplers.step_warmup(rng, model, s::HostAdapted, state)
+    state.pending && error("step_warmup called without adapt!! after the previous one")
+    state.pending = true
+    return step(rng, model, s, state)
+end
+function Samplers.adapt!!(rng, model, ::HostAdapted, state)
+    state.pending = false
+    return state
+end
+Samplers.getparams(state::HostAdaptedState) = getparams(state.walk)
+function Samplers.setparams!!(model, state::HostAdaptedState, Θ)
+    state.walk = setparams!!(model, state.walk, Θ)
     return state
 end
 
@@ -67,6 +98,7 @@ stdnormal(θ) = -sum(abs2, θ) / 2
         s = RandomWalk(0.5)
         state = initialize(rng, stdnormal, s, zeros(3, 2))
         @test warmup_done(s, state)
+        @test adapt!!(rng, stdnormal, s, state) === state
         @test getstats(nothing) == NamedTuple()
 
         Θ = copy(getparams(state))
@@ -78,6 +110,7 @@ stdnormal(θ) = -sum(abs2, θ) / 2
     @testset "conformance" begin
         test_interface(Xoshiro(3), stdnormal, RandomWalk(0.5), randn(Xoshiro(4), 3, 4))
         test_interface(Xoshiro(3), stdnormal, RandomWalk(0.5), randn(Xoshiro(4), 3, 1); nwarmup = 0)
+        test_interface(Xoshiro(3), stdnormal, HostAdapted(RandomWalk(0.5)), randn(Xoshiro(4), 3, 2))
     end
 
     @testset "conformance failures are reported" begin

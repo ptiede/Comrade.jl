@@ -183,6 +183,7 @@ function run_chains(ms, tpost, Θ0, rng; nwarmup, nsamples)
         warm = !Samplers.warmup_done(ks, kstate)
         step = warm ? Samplers.step_warmup : Samplers.step
         transition, kstate = step(rngs, tpost, ks, kstate)
+        warm && (kstate = Samplers.adapt!!(rngs, tpost, ks, kstate))
         mstate = Samplers.setparams!!(tpost, mstate, Samplers.getparams(kstate))
         _, mstate = step(rng, tpost, ms, mstate)
         kstate = Samplers.setparams!!(tpost, kstate, Samplers.getparams(mstate))
@@ -193,9 +194,11 @@ end
 ```
 
 Each transition holds the positions of the block's KineticSamplers steps, `d × n × K`; the
-move step comes after them. On a device, compile the `MoveSampler` steps as in
-[On a device](@ref) but call the KineticSamplers steps directly: they compile
-their own programs.
+move step comes after them. `Samplers.adapt!!` runs KineticSamplers' host-side warmup
+update after each warmup block; a `MoveSampler` needs no `adapt!!`, since it adapts inside
+`step_warmup`. On a device, compile `step`, `step_warmup` and `setparams!!` of both samplers
+once each, as in [On a device](@ref), and call `adapt!!` uncompiled. Uncompiled,
+`setparams!!` on device arrays is slow, since its copy is traced again on every call.
 
 ### Reading the statistics
 

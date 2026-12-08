@@ -1,7 +1,7 @@
 module ComradeTestExt
 
-using Comrade.Samplers: Samplers, initialize, step, step_warmup, warmup_done, getparams,
-    setparams!!, getstats
+using Comrade.Samplers: Samplers, initialize, step, step_warmup, adapt!!, warmup_done,
+    getparams, setparams!!, getstats
 using Test: @test, @testset, @test_throws
 
 function Samplers.test_interface(rng, model, sampler, Θ0; nwarmup = 2, nsteps = 2)
@@ -11,6 +11,7 @@ function Samplers.test_interface(rng, model, sampler, Θ0; nwarmup = 2, nsteps =
         for _ in 1:nwarmup
             @test warmup_done(sampler, state) isa Bool
             state = check_step(step_warmup(rng, model, sampler, state), d, K)
+            state = check_state(adapt!!(rng, model, sampler, state), d, K)
         end
         for _ in 1:nsteps
             state = check_step(step(rng, model, sampler, state), d, K)
