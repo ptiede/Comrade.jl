@@ -215,7 +215,7 @@ must correspond to the probability weights of the samples.
 """
 function resample_equal(post::PosteriorSamples, n::Int)
     !(:weights ∈ propertynames(samplerstats(post))) && throw(ArgumentError("Weights not in chain stats, cannot resample"))
-    echain = sample(post, AbstractMCMC.StatsBase.Weights(samplerstats(post).weights), n)
+    echain = StatsBase.sample(post, StatsBase.Weights(samplerstats(post).weights), n)
     metadata = samplerinfo(post)
     metadata[:sampler] = :NestedSamplers_resampled
     return PosteriorSamples(echain, nothing; metadata)

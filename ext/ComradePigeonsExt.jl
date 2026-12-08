@@ -3,7 +3,6 @@ module ComradePigeonsExt
 using Comrade
 
 using Pigeons
-using AbstractMCMC
 using EnzymeCore
 using LogDensityProblems
 using Random

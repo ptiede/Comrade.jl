@@ -1,7 +1,6 @@
 module Comrade
 
 using Adapt
-using AbstractMCMC
 using Accessors: Accessors, @optic, @set, PropertyLens, getproperties, setproperties
 using ArgCheck: @argcheck
 import ConstructionBase
@@ -34,6 +33,7 @@ using RecipesBase
 using Reexport
 using SparseArrays
 using StaticArraysCore
+import StatsBase
 using StructArrays: StructVector, StructArray, append!!
 import StructArrays
 using Tables

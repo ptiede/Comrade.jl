@@ -1,4 +1,4 @@
-using AbstractMCMC, PrettyTables
+using PrettyTables
 using Serialization
 
 include("optimization.jl")

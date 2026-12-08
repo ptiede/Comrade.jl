@@ -1,6 +1,5 @@
 module ComradeDynestyExt
 
-using AbstractMCMC
 using Comrade
 using Dynesty
 using Random
