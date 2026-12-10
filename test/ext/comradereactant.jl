@@ -684,7 +684,7 @@ end
             @test all(Reactant.Sharding.is_sharded, devicearrays(post))
             obs = only(post.lklhds).obs
             @test length(obs.sharding.device_to_array_slices) == 4
-            @test size(obs) == size(post.instrumentmodel.layout.cell1)
+            @test size(obs, 1) == length(post.instrumentmodel.layout.station1.index)
             @test size(obs, 1) > size(vis, 1)
         end
 
