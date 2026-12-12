@@ -24,7 +24,7 @@ places the posterior on one device.
 
 The prior stays on the host, as constants of the compiled program.
 
-The model visibilities of a posterior sharded by a layout are in the blocked order of its
+The model visibilities of a posterior sharded by a layout are in the partitioned order of its
 visibility domain; `post.data` keeps the host tables. Host utilities such as
 [`residuals`](@ref), [`chi2`](@ref) and [`simulate_observation`](@ref) take the host
 posterior.
@@ -175,14 +175,14 @@ function _placedual(g::VLBISkyModels.FourierDualDomain, sharding)
     return VLBISkyModels.FourierDualDomain(img, visr, _devicealg(VLBISkyModels.algorithm(g), eltype(img)))
 end
 
-# The dual domain of `g` on the blocked visibility points `vis` of another component, split
+# The dual domain of `g` on the partitioned visibility points `vis` of another component, split
 # over the devices that hold those points.
 function _placedual(g::VLBISkyModels.FourierDualDomain, ::ShardLayout, vis::StructuredDomain)
     img = ComradeBase.imgdomain(g)
     host = DD.rebuild(vis; coords = map(_tohost, ComradeBase.coords(vis)))
     alg = _devicealg(VLBISkyModels.algorithm(g), eltype(img))
-    blocked = ComradeBase.executor(vis).layout
-    return todevice(VLBISkyModels.FourierDualDomain(img, host, alg), ShardLayout(blocked.mesh; Rec = blocked.axes.Rec))
+    partitioned = ComradeBase.executor(vis).layout
+    return todevice(VLBISkyModels.FourierDualDomain(img, host, alg), ShardLayout(partitioned.mesh; Rec = partitioned.axes.Rec))
 end
 
 _tohost(c::Reactant.AbstractConcreteArray) = Array(c)
