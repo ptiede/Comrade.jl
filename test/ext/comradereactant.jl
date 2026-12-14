@@ -796,6 +796,13 @@ end
             for (l, ldev) in zip(post.lklhds, dev.lklhds)
                 @test convert(Float64, @jit(logdensityof(ldev, mv))) ≈ logdensityof(l, dropdims(Array(baseimage(mv)); dims = (3, 4))) rtol = 1.0e-12
             end
+            # Each device forms the closures of its own visibilities; only the sum joins them.
+            shard = todevice(post, bytime)
+            _, smv = @jit Comrade.forward_model(shard, todevice(θ, shard))
+            for ldev in shard.lklhds
+                xla = repr(@code_xla logdensityof(ldev, smv))
+                @test !any(occursin(xla), ("all-gather", "collective-permute", "all-to-all"))
+            end
         end
 
         @testset "self-calibration" begin

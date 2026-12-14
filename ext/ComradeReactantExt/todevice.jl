@@ -17,9 +17,10 @@ field's image. The components of a `MultiSkyModel` share the visibility points o
 component whose image has the most dims that `layout` splits; a static image is evaluated on
 those points, and the planes of another cube must fall on the same cuts.
 
-Closure products and the self-calibrated station phase are replicated: every device reads
-all model visibilities at the measured values, so XLA gathers them from the devices that
-hold them.
+Closure products are laid out in the partitions of the visibilities they read, by time stamp
+and channel, so each device forms the closures of its own visibilities. The self-calibrated
+station phase is replicated: every device reads all model visibilities at the measured
+values, so XLA gathers them from the devices that hold them.
 
 With a `sharding`, every array is placed with it: `todevice(post, Reactant.Sharding.NoSharding())`
 places the posterior on one device. The visibilities are laid out as with a layout that
@@ -203,14 +204,17 @@ function _placelikelihood(l::Comrade.ConditionedLikelihood, t::VisTable, pts, p)
     return Comrade.ConditionedLikelihood(kernel, Comrade._dense(_pervalue(meas, pts, zero(eltype(meas)))))
 end
 
-# Closures replicated on every device, by blocks of their covariance: the closures of one time
-# stamp and channel. `cols[l, i, k]` and `vals[l, i, k]` are the indices in the placed model
-# visibilities and the coefficients of the `i`-th closure of block `k`, and `W[:, :, k]`
-# whitens the block, `W Σ Wᵀ = I`. Padding has zero coefficients and zero rows and columns of `W`, and reads a
-# measured visibility so that its log amplitude stays finite.
-struct _BlockClosures{K, I, V, M, L}
+# Closures by blocks of their covariance, the closures of one time stamp and channel, laid out
+# in the partitions `(PT, PF)` of the model visibilities they read. In each partition, the
+# `i`-th closure of block `k` sums `vals[l, i, k]` times the closure value of the visibility at
+# record `rec[l, i, k]` and channel `chan[k]`, and `W[:, :, k]` whitens the block, `W Σ Wᵀ = I`.
+# Padding has zero coefficients and zero rows and columns of `W`, and reads a visibility of a
+# closure of its partition so that its log amplitude stays finite; in a partition without
+# closures it reads the first value.
+struct _BlockClosures{K, I, C, V, M, L}
     product::K
-    cols::I
+    rec::I
+    chan::C
     vals::V
     W::M
     L::L
@@ -222,8 +226,12 @@ struct _ClosureMean{B, C}
 end
 
 function (b::_BlockClosures)(vis)
-    x = Comrade._closurevalue.(Ref(b.product), vec(baseimage(vis))[b.cols])
-    return _ClosureMean(b, dropdims(sum(b.vals .* x; dims = 1); dims = 1))
+    product = b.product
+    μ = ComradeBase.perpartition(baseimage(vis), b.rec, b.chan, b.vals) do v, rec, chan, vals
+        x = Comrade._closurevalue.(Ref(product), vec(v)[rec .+ size(v, 1) .* (reshape(chan, 1, 1, :) .- 1)])
+        return dropdims(sum(vals .* x; dims = 1); dims = 1)
+    end
+    return _ClosureMean(b, μ)
 end
 
 function DensityInterface.logdensityof(d::_ClosureMean, y)
@@ -236,16 +244,19 @@ _closureresidual(::Comrade.ClosurePhases, y, μ) = cis.(y) .- cis.(μ)
 _closureresidual(::Comrade.LogClosureAmplitudes, y, μ) = y .- μ
 
 function _placelikelihood(l::Comrade.ConditionedLikelihood, ct::Comrade.ClosureTable, pts, p)
-    placed = ComradeBase.placedindex(DD.dims(pts.host), pts.to)
     keep = Comrade._measuredvalues(getfield(ct, :vis))
-    cols, vals, W, y = _closureblocks(ct, map(I -> placed[I], keep))
-    blocks = _BlockClosures(ct.product, _replicate(cols, p), _replicate(vals, p), _replicate(W, p), l.kernel.L)
-    return Comrade.ConditionedLikelihood(blocks, _replicate(y, p))
+    placed = ComradeBase.placedindex(DD.dims(pts.host), pts.to)[keep]
+    vp = ComradeBase.placement(ComradeBase.executor(pts.to))
+    rec, chan, vals, W, y = map(_closureblocks(ct, placed, size(pts.to)[3:4])) do x
+        todevice(x, ComradeBase.arraysharding((ntuple(Returns(:block), ndims(x) - 2)..., :PT, :PF), vp))
+    end
+    return Comrade.ConditionedLikelihood(_BlockClosures(ct.product, rec, chan, vals, W, l.kernel.L), y)
 end
 
 # The padded arrays of `_BlockClosures` and the measured closures by block, for the closure
-# table `ct` whose `j`-th visibility is at index `placed[j]` of the placed model visibilities.
-function _closureblocks(ct::Comrade.ClosureTable, placed)
+# table `ct` whose `j`-th visibility is at index `placed[j]`, `(Rec, Fr, PT, PF)`, of the
+# model visibilities in `nparts` partitions.
+function _closureblocks(ct::Comrade.ClosureTable, placed, nparts)
     D, Σ = getfield(ct, :design), getfield(ct, :covariance)
     d = Comrade.domain(ct)
     stamp = collect(zip(d.Ti, d.Fr))
@@ -254,21 +265,40 @@ function _closureblocks(ct::Comrade.ClosureTable, placed)
         error("the closure covariance is not block diagonal over time stamps and channels")
     Dt = sparse(D')
     T = float(eltype(D))
+    # The channel and partition of a block, from its first visibility.
+    home = map(blocks) do rows
+        I = placed[rowvals(Dt)[first(nzrange(Dt, first(rows)))]]
+        (I[2], I[3], I[4])
+    end
+    count = zeros(Int, nparts)
+    slot = map(((_, t, f),) -> count[t, f] += 1, home)
     nl = maximum(r -> length(nzrange(Dt, r)), axes(Dt, 2))
     nc = maximum(length, blocks)
-    cols = fill(first(placed), nl, nc, length(blocks))
-    vals = zeros(T, nl, nc, length(blocks))
-    W = zeros(T, nc, nc, length(blocks))
-    y = zeros(T, nc, length(blocks))
+    nb = maximum(count)
+    rec = ones(Int, nl, nc, nb, nparts...)
+    chan = ones(Int, nb, nparts...)
+    vals = zeros(T, nl, nc, nb, nparts...)
+    W = zeros(T, nc, nc, nb, nparts...)
+    y = zeros(T, nc, nb, nparts...)
     x = Vector(baseimage(measurement(ct)))
-    for (k, rows) in pairs(blocks)
+    for (rows, (c, t, f), k) in zip(blocks, home, slot)
+        chan[k, t, f] = c
+        rec[:, :, k, t, f] .= placed[rowvals(Dt)[first(nzrange(Dt, first(rows)))]][1]
         for (i, r) in pairs(rows), (l, q) in pairs(nzrange(Dt, r))
-            cols[l, i, k] = placed[rowvals(Dt)[q]]
-            vals[l, i, k] = nonzeros(Dt)[q]
+            I = placed[rowvals(Dt)[q]]
+            (I[2], I[3], I[4]) == (c, t, f) ||
+                error("the closures of one time stamp and channel read visibilities of several partitions or channels")
+            rec[l, i, k, t, f] = I[1]
+            vals[l, i, k, t, f] = nonzeros(Dt)[q]
         end
         n = length(rows)
-        W[1:n, 1:n, k] = inv(cholesky(Symmetric(Matrix(Σ[rows, rows]))).L)
-        y[1:n, k] = x[rows]
+        W[1:n, 1:n, k, t, f] = inv(cholesky(Symmetric(Matrix(Σ[rows, rows]))).L)
+        y[1:n, k, t, f] = x[rows]
     end
-    return cols, vals, W, y
+    for I in CartesianIndices(count), k in (count[I] + 1):nb
+        count[I] == 0 && continue
+        rec[:, :, k, I] .= rec[1, 1, 1, I]
+        chan[k, I] = chan[1, I]
+    end
+    return rec, chan, vals, W, y
 end
