@@ -22,12 +22,14 @@ all model visibilities at the measured values, so XLA gathers them from the devi
 hold them.
 
 With a `sharding`, every array is placed with it: `todevice(post, Reactant.Sharding.NoSharding())`
-places the posterior on one device.
+places the posterior on one device. The visibilities are laid out as with a layout that
+splits nothing, in one partition.
 
 The prior stays on the host, as constants of the compiled program.
 
-The model visibilities of a posterior sharded by a layout are in the partitioned order of its
-visibility domain; `post.data` keeps the host tables. Host utilities such as
+The model visibilities of a placed posterior are over its partitioned visibility domain,
+`(Rec, Fr, PT, PF)`, and [`tohost`](@ref) with the host domain returns them to the host order;
+`post.data` keeps the host tables. Host utilities such as
 [`residuals`](@ref), [`chi2`](@ref) and [`simulate_observation`](@ref) take the host
 posterior.
 
@@ -42,7 +44,7 @@ function _shardposterior(post::VLBIPosterior, p)
         ArgumentError("the posterior holds arrays already on a device; place the posterior built on the host")
     )
     sky = _placesky(post.skymodel, p)
-    pts = _points(post.skymodel, sky, p)
+    pts = _points(post.skymodel, sky)
     return Accessors.setproperties(
         post, (;
             skymodel = sky,
@@ -111,19 +113,17 @@ function _ondevice(x, seen)
     return any(i -> isdefined(x, i) && _ondevice(getfield(x, i), seen), 1:fieldcount(T))
 end
 
-_replicate(x, layout::ShardLayout) = todevice(x, Reactant.Sharding.Replicated(layout.mesh))
-_replicate(x, sharding) = todevice(x, sharding)
+_replicate(x, p) = todevice(x, ComradeBase.replicated(p))
 
 # Where the per-value arrays of one table go: `host` is the table's domain of records and
-# channels, `to` the sharded visibility domain of its sky, or one sharding for every array.
+# channels, `to` the placed visibility domain of its sky.
 struct _Points{H, T}
     host::H
     to::T
 end
 
 # The per-value map `m` over `p.host`, on the devices; padding records hold `pad`.
-_pervalue(m::IntensityMap, p::_Points{<:Any, <:StructuredDomain}, pad) = todevice(m, p.to; pad)
-_pervalue(m::IntensityMap, p::_Points, pad) = todevice(m, p.to)
+_pervalue(m::IntensityMap, p::_Points, pad) = todevice(m, p.to; pad)
 
 ## Sky
 
@@ -133,31 +133,27 @@ _placesky(m::Comrade.ObservedSkyModel, p, grid) =
 
 # The precomputed image and visibilities of a fixed model follow its image and visibility points.
 function _placesky(m::Comrade.ObservedSkyModel{<:Comrade.FixedSkyModel}, p, grid)
-    pts = _points(m, Comrade.ObservedSkyModel(m.f, grid, m.metadata), p)
+    pts = _points(m, Comrade.ObservedSkyModel(m.f, grid, m.metadata))
     vis = _pervalue(m.metadata.vis, pts, zero(eltype(m.metadata.vis)))
-    img = _placeimage(m.metadata.img, grid, p)
+    img = todevice(m.metadata.img, ComradeBase.imgdomain(grid))
     return Comrade.ObservedSkyModel(_replicate(m.f, p), grid, (; model = _replicate(m.metadata.model, p), img, vis))
 end
 
-_placeimage(img, grid, ::ShardLayout) = todevice(img, ComradeBase.imgdomain(grid))
-_placeimage(img, grid, sharding) = todevice(img, sharding)
-
-_placesky(m::Comrade.MultiSkyModel, p) = Comrade.MultiSkyModel(map(Base.Fix2(_placesky, p), m.skymodels))
 _placesky(m::Comrade.FieldSkies, p) = Comrade.FieldSkies(map(Base.Fix2(_placesky, p), m.fields))
 _placesky(m::Comrade.TableSkies, p) = Comrade.TableSkies(map(Base.Fix2(_placesky, p), m.tables))
 
 # The components add their visibilities, so they share points: those of the component whose
-# image has the most dims the layout splits (the first of a tie), which the others' images
-# must agree with.
-function _placesky(m::Comrade.MultiSkyModel, layout::ShardLayout)
+# image has the most dims `p` splits (the first of a tie), which the others' images must agree
+# with.
+function _placesky(m::Comrade.MultiSkyModel, p)
     names = keys(m.skymodels)
-    nsplit(sm) = count(in(keys(ComradeBase.imgdomain(sm.grid))), keys(layout.axes))
+    nsplit(sm) = count(k -> !isempty(ComradeBase.meshaxes(p, k)), keys(ComradeBase.imgdomain(sm.grid)))
     lead = names[last(findmax(nsplit, values(m.skymodels)))]
-    placed = _placesky(m.skymodels[lead], layout)
+    placed = _placesky(m.skymodels[lead], p)
     vis = ComradeBase.visdomain(placed.grid)
     skies = map(names, values(m.skymodels)) do k, sm
         k === lead && return placed
-        return _placesky(sm, layout, _placedual(sm.grid, layout, vis))
+        return _placesky(sm, p, _placedual(sm.grid, p, vis))
     end
     return Comrade.MultiSkyModel(NamedTuple{names}(skies))
 end
@@ -166,39 +162,29 @@ _devicealg(alg::VLBISkyModels.ReactantNUFFTAlg, T) = alg
 _devicealg(alg::Comrade.AnalyticAlg, T) = alg
 _devicealg(alg, T) = VLBISkyModels.ReactantNUFFTAlg(T)
 
-function _placedual(g::VLBISkyModels.FourierDualDomain, layout::ShardLayout)
+function _placedual(g::VLBISkyModels.FourierDualDomain, p)
     img = ComradeBase.imgdomain(g)
     alg = _devicealg(VLBISkyModels.algorithm(g), eltype(img))
-    return todevice(VLBISkyModels.FourierDualDomain(img, ComradeBase.visdomain(g), alg), layout)
-end
-
-function _placedual(g::VLBISkyModels.FourierDualDomain, sharding)
-    img = ComradeBase.imgdomain(g)
-    visr = todevice(ComradeBase.visdomain(g), sharding)
-    return VLBISkyModels.FourierDualDomain(img, visr, _devicealg(VLBISkyModels.algorithm(g), eltype(img)))
+    return todevice(VLBISkyModels.FourierDualDomain(img, ComradeBase.visdomain(g), alg), p)
 end
 
 # The dual domain of `g` on the placed visibility points `vis` of another component.
-function _placedual(g::VLBISkyModels.FourierDualDomain, layout::ShardLayout, vis::StructuredDomain)
+function _placedual(g::VLBISkyModels.FourierDualDomain, p, vis::StructuredDomain)
     img = ComradeBase.imgdomain(g)
     host = DD.rebuild(vis; coords = map(_tohost, ComradeBase.coords(vis)))
     alg = _devicealg(VLBISkyModels.algorithm(g), eltype(img))
-    return todevice(VLBISkyModels.FourierDualDomain(img, host, alg), layout)
+    return todevice(VLBISkyModels.FourierDualDomain(img, host, alg), p)
 end
 
 _tohost(c::Reactant.AbstractConcreteArray) = Array(c)
 _tohost(c) = c
 
 # The points of each field, from its host and placed sky models.
-_points(host::Comrade.ObservedSkyModel, placed::Comrade.ObservedSkyModel, ::ShardLayout) =
+_points(host::Comrade.ObservedSkyModel, placed::Comrade.ObservedSkyModel) =
     _Points(ComradeBase.visdomain(host.grid), ComradeBase.visdomain(placed.grid))
-_points(host::Comrade.ObservedSkyModel, placed::Comrade.ObservedSkyModel, sharding) =
-    _Points(ComradeBase.visdomain(host.grid), sharding)
-_points(host::Comrade.FieldSkies, placed::Comrade.FieldSkies, p) = map((h, s) -> _points(h, s, p), host.fields, placed.fields)
-_points(host::Comrade.TableSkies, placed::Comrade.TableSkies, p) = map((h, s) -> _points(h, s, p), host.tables, placed.tables)
-
-_points(host::Comrade.MultiSkyModel, placed::Comrade.MultiSkyModel, p) =
-    _points(first(host.skymodels), first(placed.skymodels), p)
+_points(host::Comrade.FieldSkies, placed::Comrade.FieldSkies) = map(_points, host.fields, placed.fields)
+_points(host::Comrade.TableSkies, placed::Comrade.TableSkies) = map(_points, host.tables, placed.tables)
+_points(host::Comrade.MultiSkyModel, placed::Comrade.MultiSkyModel) = _points(first(host.skymodels), first(placed.skymodels))
 
 ## Instrument
 

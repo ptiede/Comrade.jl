@@ -794,7 +794,7 @@ end
             θ = Comrade.transform(asflat(post), prior_sample(Random.Xoshiro(41), asflat(post)))
             _, mv = @jit Comrade.forward_model(dev, todevice(θ, dev))
             for (l, ldev) in zip(post.lklhds, dev.lklhds)
-                @test convert(Float64, @jit(logdensityof(ldev, mv))) ≈ logdensityof(l, Array(baseimage(mv))) rtol = 1.0e-12
+                @test convert(Float64, @jit(logdensityof(ldev, mv))) ≈ logdensityof(l, dropdims(Array(baseimage(mv)); dims = (3, 4))) rtol = 1.0e-12
             end
         end
 
