@@ -4,16 +4,18 @@
 
 Return a copy of the host posterior `post` with its arrays placed on Reactant devices.
 
-With a `layout`, each field's dual domain is split by `layout` (see `todevice` for dual
-domains): when it splits image planes such as `Ti`, every device holds the visibilities of
-its own planes, padded to a common length. The data, weights and the instrument's
-per-visibility station-cell indices follow the visibility points, with padding at weight 0.
-Everything else is replicated: the sky function and its metadata, the instrument terms and
-their per-cell values, and the image-domain likelihoods. Dim lookups stay on the host. Every
-dimension named in `layout` must be a dimension of each field's image or visibility domain,
-except in a `MultiSkyModel`: a component whose image lacks the split dims, such as a static
-image next to a `Ti` cube, is evaluated on the visibility points of the first component that
-has them, on the devices that hold those points.
+With a `layout`, each field's dual domain is placed by `layout` (see `todevice` for dual
+domains): a `Ti` or `Fr` key cuts the visibilities into one partition per device along the
+key's mesh axes, at the image's plane boundaries when the layout splits the image's planes,
+and into balanced runs otherwise. The placed visibilities keep the host order apart from
+these cuts and the padding that gives the partitions a common length. The data, weights and
+the instrument's per-visibility station-cell indices follow the visibility points, with
+padding at weight 0. Everything else is replicated: the sky function and its metadata, the
+instrument terms and their per-cell values, and the image-domain likelihoods. Dim lookups
+stay on the host. Every key of `layout` other than `Ti` and `Fr` must be a dimension of each
+field's image. The components of a `MultiSkyModel` share the visibility points of the
+component whose image has the most dims that `layout` splits; a static image is evaluated on
+those points, and the planes of another cube must fall on the same cuts.
 
 Closure products and the self-calibrated station phase are replicated: every device reads
 all model visibilities at the measured values, so XLA gathers them from the devices that
@@ -119,7 +121,7 @@ struct _Points{H, T}
     to::T
 end
 
-# The per-value map `m` over `p.host`, on the devices; slots added for padding hold `pad`.
+# The per-value map `m` over `p.host`, on the devices; padding records hold `pad`.
 _pervalue(m::IntensityMap, p::_Points{<:Any, <:StructuredDomain}, pad) = todevice(m, p.to; pad)
 _pervalue(m::IntensityMap, p::_Points, pad) = todevice(m, p.to)
 
@@ -129,35 +131,36 @@ _placesky(m::Comrade.ObservedSkyModel, p) = _placesky(m, p, _placedual(m.grid, p
 _placesky(m::Comrade.ObservedSkyModel, p, grid) =
     Comrade.ObservedSkyModel(_replicate(m.f, p), grid, _replicate(m.metadata, p))
 
-# The precomputed visibilities of a fixed model follow the visibility points.
+# The precomputed image and visibilities of a fixed model follow its image and visibility points.
 function _placesky(m::Comrade.ObservedSkyModel{<:Comrade.FixedSkyModel}, p, grid)
     pts = _points(m, Comrade.ObservedSkyModel(m.f, grid, m.metadata), p)
     vis = _pervalue(m.metadata.vis, pts, zero(eltype(m.metadata.vis)))
-    return Comrade.ObservedSkyModel(_replicate(m.f, p), grid, (; model = _replicate(m.metadata.model, p), vis))
+    img = _placeimage(m.metadata.img, grid, p)
+    return Comrade.ObservedSkyModel(_replicate(m.f, p), grid, (; model = _replicate(m.metadata.model, p), img, vis))
 end
+
+_placeimage(img, grid, ::ShardLayout) = todevice(img, ComradeBase.imgdomain(grid))
+_placeimage(img, grid, sharding) = todevice(img, sharding)
 
 _placesky(m::Comrade.MultiSkyModel, p) = Comrade.MultiSkyModel(map(Base.Fix2(_placesky, p), m.skymodels))
 _placesky(m::Comrade.FieldSkies, p) = Comrade.FieldSkies(map(Base.Fix2(_placesky, p), m.fields))
 _placesky(m::Comrade.TableSkies, p) = Comrade.TableSkies(map(Base.Fix2(_placesky, p), m.tables))
 
-# A component whose image lacks the dims the layout splits goes on the visibility points of the
-# first component that has them.
+# The components add their visibilities, so they share points: those of the component whose
+# image has the most dims the layout splits (the first of a tie), which the others' images
+# must agree with.
 function _placesky(m::Comrade.MultiSkyModel, layout::ShardLayout)
     names = keys(m.skymodels)
-    lead = findfirst(sm -> _haslayoutdims(sm.grid, layout), values(m.skymodels))
-    isnothing(lead) && return Comrade.MultiSkyModel(map(sm -> _placesky(sm, layout), m.skymodels))
+    nsplit(sm) = count(in(keys(ComradeBase.imgdomain(sm.grid))), keys(layout.axes))
+    lead = names[last(findmax(nsplit, values(m.skymodels)))]
     placed = _placesky(m.skymodels[lead], layout)
     vis = ComradeBase.visdomain(placed.grid)
     skies = map(names, values(m.skymodels)) do k, sm
-        k === names[lead] && return placed
-        _haslayoutdims(sm.grid, layout) && return _placesky(sm, layout)
+        k === lead && return placed
         return _placesky(sm, layout, _placedual(sm.grid, layout, vis))
     end
     return Comrade.MultiSkyModel(NamedTuple{names}(skies))
 end
-
-_haslayoutdims(g, layout::ShardLayout) =
-    keys(layout.axes) ⊆ map(DD.name, (DD.dims(ComradeBase.imgdomain(g))..., DD.dims(ComradeBase.visdomain(g))...))
 
 _devicealg(alg::VLBISkyModels.ReactantNUFFTAlg, T) = alg
 _devicealg(alg::Comrade.AnalyticAlg, T) = alg
@@ -175,14 +178,12 @@ function _placedual(g::VLBISkyModels.FourierDualDomain, sharding)
     return VLBISkyModels.FourierDualDomain(img, visr, _devicealg(VLBISkyModels.algorithm(g), eltype(img)))
 end
 
-# The dual domain of `g` on the partitioned visibility points `vis` of another component, split
-# over the devices that hold those points.
-function _placedual(g::VLBISkyModels.FourierDualDomain, ::ShardLayout, vis::StructuredDomain)
+# The dual domain of `g` on the placed visibility points `vis` of another component.
+function _placedual(g::VLBISkyModels.FourierDualDomain, layout::ShardLayout, vis::StructuredDomain)
     img = ComradeBase.imgdomain(g)
     host = DD.rebuild(vis; coords = map(_tohost, ComradeBase.coords(vis)))
     alg = _devicealg(VLBISkyModels.algorithm(g), eltype(img))
-    partitioned = ComradeBase.executor(vis).layout
-    return todevice(VLBISkyModels.FourierDualDomain(img, host, alg), ShardLayout(partitioned.mesh; Rec = partitioned.axes.Rec))
+    return todevice(VLBISkyModels.FourierDualDomain(img, host, alg), layout)
 end
 
 _tohost(c::Reactant.AbstractConcreteArray) = Array(c)
@@ -196,18 +197,8 @@ _points(host::Comrade.ObservedSkyModel, placed::Comrade.ObservedSkyModel, shardi
 _points(host::Comrade.FieldSkies, placed::Comrade.FieldSkies, p) = map((h, s) -> _points(h, s, p), host.fields, placed.fields)
 _points(host::Comrade.TableSkies, placed::Comrade.TableSkies, p) = map((h, s) -> _points(h, s, p), host.tables, placed.tables)
 
-# The components of a multi-component sky add their visibilities, so they must share points.
-function _points(host::Comrade.MultiSkyModel, placed::Comrade.MultiSkyModel, p)
-    pts = map((h, s) -> _points(h, s, p), values(host.skymodels), values(placed.skymodels))
-    records = map(q -> _records(q.to), pts)
-    allequal(records) || throw(
-        ArgumentError("the components of a MultiSkyModel place their visibilities differently over the devices; give them image grids that the layout splits the same way")
-    )
-    return first(pts)
-end
-
-_records(d::StructuredDomain) = parent(DD.lookup(first(DD.dims(d))))
-_records(_) = nothing
+_points(host::Comrade.MultiSkyModel, placed::Comrade.MultiSkyModel, p) =
+    _points(first(host.skymodels), first(placed.skymodels), p)
 
 ## Instrument
 
@@ -226,14 +217,10 @@ function _placelikelihood(l::Comrade.ConditionedLikelihood, t::VisTable, pts, p)
     return Comrade.ConditionedLikelihood(kernel, Comrade._dense(_pervalue(meas, pts, zero(eltype(meas)))))
 end
 
-# The linear index in the model visibilities on the devices of each value of the host domain.
-_slots(pts::_Points{<:Any, <:StructuredDomain}) = ComradeBase._slots(DD.dims(pts.host), pts.to)
-_slots(pts::_Points) = LinearIndices(size(pts.host))
-
 # Closures replicated on every device, by blocks of their covariance: the closures of one time
-# stamp and channel. `cols[l, i, k]` and `vals[l, i, k]` are the visibility slots and
-# coefficients of the `i`-th closure of block `k`, and `W[:, :, k]` whitens the block,
-# `W Σ Wᵀ = I`. Padding has zero coefficients and zero rows and columns of `W`, and reads a
+# stamp and channel. `cols[l, i, k]` and `vals[l, i, k]` are the indices in the placed model
+# visibilities and the coefficients of the `i`-th closure of block `k`, and `W[:, :, k]`
+# whitens the block, `W Σ Wᵀ = I`. Padding has zero coefficients and zero rows and columns of `W`, and reads a
 # measured visibility so that its log amplitude stays finite.
 struct _BlockClosures{K, I, V, M, L}
     product::K
@@ -263,16 +250,16 @@ _closureresidual(::Comrade.ClosurePhases, y, μ) = cis.(y) .- cis.(μ)
 _closureresidual(::Comrade.LogClosureAmplitudes, y, μ) = y .- μ
 
 function _placelikelihood(l::Comrade.ConditionedLikelihood, ct::Comrade.ClosureTable, pts, p)
-    slots = _slots(pts)
+    placed = ComradeBase.placedindex(DD.dims(pts.host), pts.to)
     keep = Comrade._measuredvalues(getfield(ct, :vis))
-    cols, vals, W, y = _closureblocks(ct, map(I -> slots[I], keep))
+    cols, vals, W, y = _closureblocks(ct, map(I -> placed[I], keep))
     blocks = _BlockClosures(ct.product, _replicate(cols, p), _replicate(vals, p), _replicate(W, p), l.kernel.L)
     return Comrade.ConditionedLikelihood(blocks, _replicate(y, p))
 end
 
 # The padded arrays of `_BlockClosures` and the measured closures by block, for the closure
-# table `ct` whose `j`-th visibility is at slot `slot[j]`.
-function _closureblocks(ct::Comrade.ClosureTable, slot)
+# table `ct` whose `j`-th visibility is at index `placed[j]` of the placed model visibilities.
+function _closureblocks(ct::Comrade.ClosureTable, placed)
     D, Σ = getfield(ct, :design), getfield(ct, :covariance)
     d = Comrade.domain(ct)
     stamp = collect(zip(d.Ti, d.Fr))
@@ -283,14 +270,14 @@ function _closureblocks(ct::Comrade.ClosureTable, slot)
     T = float(eltype(D))
     nl = maximum(r -> length(nzrange(Dt, r)), axes(Dt, 2))
     nc = maximum(length, blocks)
-    cols = fill(first(slot), nl, nc, length(blocks))
+    cols = fill(first(placed), nl, nc, length(blocks))
     vals = zeros(T, nl, nc, length(blocks))
     W = zeros(T, nc, nc, length(blocks))
     y = zeros(T, nc, length(blocks))
     x = Vector(baseimage(measurement(ct)))
     for (k, rows) in pairs(blocks)
         for (i, r) in pairs(rows), (l, q) in pairs(nzrange(Dt, r))
-            cols[l, i, k] = slot[rowvals(Dt)[q]]
+            cols[l, i, k] = placed[rowvals(Dt)[q]]
             vals[l, i, k] = nonzeros(Dt)[q]
         end
         n = length(rows)

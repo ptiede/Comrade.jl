@@ -644,19 +644,32 @@ end
             return nothing
         end
 
-        # An image cube with `n` time planes spanning the table `t`.
-        function timegrid(t, n)
+        # An image cube with `n` time planes spanning the table `t`, their edges at the fractions
+        # `at` of its span, and with `channels` one plane per channel of `t`.
+        function timegrid(t, n; at = range(0, 1; length = n + 1), channels = false)
             τ = Comrade.times(t)
-            e = range(first(τ) - 1.0e-3, last(τ) + 1.0e-3; length = n + 1)
-            return spatialgrid(μas2rad(150.0), μas2rad(150.0), 12, 12) ⊗ frames(Ti, collect(e[1:(end - 1)]), collect(e[2:end]))
+            e = collect((first(τ) - 1.0e-3) .+ (last(τ) - first(τ) + 2.0e-3) .* at)
+            g = spatialgrid(μas2rad(150.0), μas2rad(150.0), 12, 12) ⊗ frames(Ti, e[1:(end - 1)], e[2:end])
+            return channels ? g ⊗ Fr(collect(info(t).channels.frequency)) : g
         end
         pulse = BSplinePulse{3}()
-        planesky(θ, grid, meta) = ContinuousImage(IntensityMap(exp.(meta.base .+ reshape(collect(values(θ)), 1, 1, :)), grid), pulse)
-        function planemodel(t, n; width = 25.0)
-            g = timegrid(t, n)
-            base = [-(x^2 + y^2) / (2 * μas2rad(width)^2) for x in g.X, y in g.Y, _ in 1:n]
-            prior = NamedTuple{ntuple(i -> Symbol(:a, i), n)}(ntuple(_ -> VLBIGaussian(0.0, 0.3), n))
+        planesky(θ, grid, meta) = ContinuousImage(IntensityMap(exp.(meta.base .+ reshape(collect(values(θ)), 1, 1, size(meta.base)[3:end]...)), grid), pulse)
+        function planemodel(g; width = 25.0)
+            n = size(g)[3:end]
+            base = [-(x^2 + y^2) / (2 * μas2rad(width)^2) for x in g.X, y in g.Y, _ in CartesianIndices(n)]
+            prior = NamedTuple{ntuple(i -> Symbol(:a, i), prod(n))}(ntuple(_ -> VLBIGaussian(0.0, 0.3), prod(n)))
             return SkyModel(planesky, prior, g; metadata = (; base))
+        end
+        planemodel(t, n; width = 25.0, kw...) = planemodel(timegrid(t, n; kw...); width)
+
+        # The table `t` repeated on `n` channels, the last at `t`'s frequency.
+        function withchannels(t, n)
+            a = info(t)
+            ν = only(a.channels.frequency) .- only(a.channels.width) .* ((n - 1):-1:0)
+            channels = (; frequency = collect(ν), width = fill(only(a.channels.width), n))
+            b = ArrayInfo(; a.stations, channels, a.scans, a.tracks, a.source, a.epoch)
+            V, w = collect(baseimage(measurement(t))), collect(baseimage(weight(t)))
+            return ObsTable(t.pol, records(t), repeat(V, 1, n), repeat(w, 1, n); info = b)
         end
 
         _, vis, _, lcamp, cphase, dcoh = load_data()
@@ -684,8 +697,9 @@ end
             @test all(Reactant.Sharding.is_sharded, devicearrays(post))
             obs = only(post.lklhds).obs
             @test length(obs.sharding.device_to_array_slices) == 4
-            @test size(obs, 1) == length(post.instrumentmodel.layout.station1.index)
-            @test size(obs, 1) > size(vis, 1)
+            @test size(obs)[[1, 3, 4]] == size(post.instrumentmodel.layout.station1.index)
+            @test size(obs, 3) == 4
+            @test length(obs) ≥ length(measurement(vis))
         end
 
         @testset "parameter placement" begin
@@ -740,13 +754,26 @@ end
         end
 
         static = SkyModel(test_model, test_prior(), spatialgrid(μas2rad(150.0), μas2rad(150.0), 12, 12))
-        @testset "static image split by record" begin
-            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = InstrumentModel(G), admode = nothing), ShardLayout(mesh; Rec = :d))
+        @testset "static image split by time" begin
+            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = InstrumentModel(G), admode = nothing), bytime)
+        end
+
+        vis4 = withchannels(vis, 4)
+        byband = ShardLayout(mesh; Fr = :d)
+        both = ShardLayout(Reactant.Sharding.Mesh(reshape(Reactant.devices()[1:4], 2, 2), (:t, :f)); Ti = :t, Fr = :f)
+        @testset "channels" begin
+            check_matches_cpu(VLBIPosterior(vis4; sky = planemodel(vis4, 1; channels = true), instrument = InstrumentModel(G), admode = nothing), byband)
+            check_matches_cpu(VLBIPosterior(vis4; sky = static, instrument = InstrumentModel(G), admode = nothing), byband)
+            check_matches_cpu(VLBIPosterior(vis4; sky = planemodel(vis4, 2; channels = true), instrument = InstrumentModel(G), admode = nothing), both)
+            check_matches_cpu(VLBIPosterior(vis4; sky = planemodel(vis4, 2), instrument = InstrumentModel(G), admode = nothing), both)
+            check_matches_cpu(VLBIPosterior(ObsTable(ClosurePhases(), vis4); sky = planemodel(vis4, 2; width = 8.0, channels = true), admode = nothing), both)
         end
 
         @testset "fixed component" begin
             fixed = FixedSkyModel(test_model(rand(NamedDist(test_prior())), nothing, nothing), timegrid(vis, 4))
             check_matches_cpu(VLBIPosterior(vis; sky = MultiSkyModel((; a = planemodel(vis, 4), b = fixed)), instrument = InstrumentModel(G), admode = nothing), bytime)
+            fd = ImgNormalData(img -> sum(Comrade.fluxdensity, img), 1.0, 0.1)
+            check_matches_cpu(VLBIPosterior(vis, fd; sky = MultiSkyModel((; a = planemodel(vis, 4), b = fixed)), instrument = InstrumentModel(G), admode = nothing), bytime)
         end
 
         @testset "cube and static components" begin
@@ -774,15 +801,17 @@ end
         @testset "self-calibration" begin
             selfcal = InstrumentModel(Jones((x, c) -> complex(exp(x.lg)); lg = ArrayPrior(g0)); selfcal = true)
             stdnormal = p -> transport_to(p, Comrade.PT.StdNormal())
-            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = selfcal, admode = nothing), ShardLayout(mesh; Rec = :d); transport = stdnormal)
+            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = selfcal, admode = nothing), bytime; transport = stdnormal)
             check_matches_cpu(VLBIPosterior(vis; sky = planemodel(vis, 4), instrument = selfcal, admode = nothing), bytime; transport = stdnormal)
             nested = (; A = (; P = vis, Q = later(vis, 1)), B = later(vis, 2))
-            check_matches_cpu(VLBIPosterior(nested; sky = (; A = static, B = static), instrument = selfcal, admode = nothing), ShardLayout(mesh; Rec = :d); transport = stdnormal)
+            check_matches_cpu(VLBIPosterior(nested; sky = (; A = static, B = static), instrument = selfcal, admode = nothing), bytime; transport = stdnormal)
         end
 
         @testset "errors" begin
             @test_throws "already on a device" todevice(todevice(post_cpu, Reactant.Sharding.NoSharding()), bytime)
-            @test_throws "`Ti` is not a dimension" todevice(VLBIPosterior(vis; sky = static, admode = nothing), bytime)
+            skewed = planemodel(vis, 4; at = [0.0, 0.1, 0.5, 0.75, 1.0])
+            @test_throws "`Ti` partitions are not those of `PlanePartition`" todevice(VLBIPosterior(vis; sky = MultiSkyModel((; a = planemodel(vis, 4), b = skewed)), admode = nothing), bytime)
+            @test_throws "does not split" todevice(VLBIPosterior(vis; sky = static, admode = nothing), ShardLayout(mesh; T = :d))
         end
     end
 end
