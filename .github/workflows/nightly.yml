@@ -38,3 +38,4 @@ jobs:
         env:
           PYTHON: ""
           COMRADE_TEST_GROUP: ${{ matrix.group }}
+          XLA_FLAGS: --xla_force_host_platform_device_count=4
