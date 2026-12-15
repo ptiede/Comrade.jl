@@ -634,13 +634,26 @@ end
         )[1]
         # The device runs the NUFFT at its default tolerance; compare to the CPU at that tolerance.
         nufft_rtol = ReactantNUFFTAlg(Float64).reltol
-        function check_matches_cpu(post_cpu, layout; transport = asflat, gradbroken = false)
-            tcpu = transport(post_cpu)
+        leafpaths(θ::NamedTuple, p = ()) = mapreduce(k -> leafpaths(θ[k], (p..., k)), vcat, keys(θ); init = Tuple[])
+        leafpaths(_, p) = Tuple[p]
+        # Gradients are compared one parameter at a time, so a parameter with a small gradient
+        # is held to its own scale. An analytic sky needs no NUFFT and passes `rtol = 1.0e-10`.
+        function check_matches_cpu(post_cpu, layout; space = nothing, rtol = nufft_rtol, gradbroken = false)
+            view = CoordinateView(post_cpu, space)
+            tcpu = view.tbase
             x0 = prior_sample(Random.Xoshiro(41), tcpu)
-            tdev = transport(todevice(post_cpu, layout))
+            tdev = CoordinateView(todevice(post_cpu, layout), space).tbase
             xr = todevice(x0, tdev)
-            @test convert(Float64, @jit(logdensityof(tdev, xr))) ≈ logdensityof(tcpu, x0) rtol = nufft_rtol
-            @test convert(Vector{Float64}, @jit(fgrad(xr, tdev))) ≈ fgrad(x0, tcpu) rtol = nufft_rtol broken = gradbroken
+            @test convert(Float64, @jit(logdensityof(tdev, xr))) ≈ logdensityof(tcpu, x0) rtol = rtol
+            if gradbroken
+                @test_broken convert(Vector{Float64}, @jit(fgrad(xr, tdev))) isa Vector
+            else
+                gd, gc = convert(Vector{Float64}, @jit(fgrad(xr, tdev))), fgrad(x0, tcpu)
+                for p in leafpaths(Comrade.transform(tcpu, x0))
+                    r = Comrade.coords(view, p)
+                    @test gd[r] ≈ gc[r] rtol = rtol
+                end
+            end
             return nothing
         end
 
@@ -740,7 +753,7 @@ end
             Q = Jones((x, c) -> SMatrix{2, 2}(1.0 + 0im, 0, 0, cis(x.δ)); δ = ArrayPrior(IIDStationPrior(TrackSeg(), VLBIGaussian(0.0, 0.3))))
             psky(θ, _, _) = PolarizedModel(modify(Gaussian(), Stretch(θ.σ)), 0.1 * modify(Gaussian(), Stretch(θ.σ)), 0.05 * modify(Gaussian(), Stretch(θ.σ)), 0.02 * modify(Gaussian(), Stretch(θ.σ)))
             skym = SkyModel(psky, (; σ = VLBIUniform(μas2rad(10.0), μas2rad(30.0))), timegrid(dcoh, 4))
-            check_matches_cpu(VLBIPosterior(dcoh; sky = skym, instrument = InstrumentModel(PerStation(Gp; AA = Gp * Q)), admode = nothing), bytime)
+            check_matches_cpu(VLBIPosterior(dcoh; sky = skym, instrument = InstrumentModel(PerStation(Gp; AA = Gp * Q)), admode = nothing), bytime; rtol = 1.0e-10)
         end
 
         @testset "fields" begin
@@ -766,7 +779,7 @@ end
 
         static = SkyModel(test_model, test_prior(), spatialgrid(μas2rad(150.0), μas2rad(150.0), 12, 12))
         @testset "static image split by time" begin
-            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = InstrumentModel(G), admode = nothing), bytime)
+            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = InstrumentModel(G), admode = nothing), bytime; rtol = 1.0e-10)
         end
 
         vis4 = withchannels(vis, 4)
@@ -776,7 +789,7 @@ end
             # The gradient of a cube with channel planes fails in XLA's CPU FFT on the 2 × 2 mesh
             # (EnzymeAD/Reactant.jl#3959).
             check_matches_cpu(VLBIPosterior(vis4; sky = planemodel(vis4, 1; channels = true), instrument = InstrumentModel(G), admode = nothing), byband)
-            check_matches_cpu(VLBIPosterior(vis4; sky = static, instrument = InstrumentModel(G), admode = nothing), byband)
+            check_matches_cpu(VLBIPosterior(vis4; sky = static, instrument = InstrumentModel(G), admode = nothing), byband; rtol = 1.0e-10)
             check_matches_cpu(VLBIPosterior(vis4; sky = planemodel(vis4, 2; channels = true), instrument = InstrumentModel(G), admode = nothing), both; gradbroken = true)
             check_matches_cpu(VLBIPosterior(vis4; sky = planemodel(vis4, 2), instrument = InstrumentModel(G), admode = nothing), both)
             check_matches_cpu(VLBIPosterior(ObsTable(ClosurePhases(), vis4); sky = planemodel(vis4, 2; width = 8.0, channels = true), admode = nothing), both; gradbroken = true)
@@ -828,11 +841,11 @@ end
 
         @testset "self-calibration" begin
             selfcal = InstrumentModel(Jones((x, c) -> complex(exp(x.lg)); lg = ArrayPrior(g0)); selfcal = true)
-            stdnormal = p -> transport_to(p, Comrade.PT.StdNormal())
-            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = selfcal, admode = nothing), bytime; transport = stdnormal)
-            check_matches_cpu(VLBIPosterior(vis; sky = planemodel(vis, 4), instrument = selfcal, admode = nothing), bytime; transport = stdnormal)
+            space = Comrade.PT.StdNormal()
+            check_matches_cpu(VLBIPosterior(vis; sky = static, instrument = selfcal, admode = nothing), bytime; space, rtol = 1.0e-10)
+            check_matches_cpu(VLBIPosterior(vis; sky = planemodel(vis, 4), instrument = selfcal, admode = nothing), bytime; space)
             nested = (; A = (; P = vis, Q = later(vis, 1)), B = later(vis, 2))
-            check_matches_cpu(VLBIPosterior(nested; sky = (; A = static, B = static), instrument = selfcal, admode = nothing), bytime; transport = stdnormal)
+            check_matches_cpu(VLBIPosterior(nested; sky = (; A = static, B = static), instrument = selfcal, admode = nothing), bytime; space, rtol = 1.0e-10)
         end
 
         @testset "errors" begin
