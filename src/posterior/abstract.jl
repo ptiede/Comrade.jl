@@ -86,6 +86,8 @@ function prior_sample(rng, post::AbstractVLBIPosterior, dims...)
     end
 end
 
+# The model image and visibilities, the latter over the sky model's visibility domain, which is
+# laid out in partitions for a posterior placed on devices.
 @inline function forward_model_map(D, d::AbstractVLBIPosterior, θ)
     img, vis = idealmaps(D, skymodel(d), θ)
     return img, apply_instrument(vis, instrumentmodel(d), _instrumentvalues(θ))
@@ -100,11 +102,20 @@ _instrumentvalues(θ::NamedTuple) = haskey(θ, :instrument) ? θ.instrument : (;
 The model of the posterior `d` at the parameters `θ`: the model image `img`, which image-domain
 data reduce (a scalar zero when `d` has none), and the model visibilities `vis` after the
 instrument, complex visibilities or coherency matrices rather than the observed data products.
-A multi-field posterior gives both keyed by field name.
+`vis` is an `IntensityMap` over the records and channels of the data, in their order. A
+multi-field posterior gives both keyed by field name.
+
+For a posterior placed on devices, call it inside `@jit`. `vis` then keeps its values where they
+are on the devices, and [`tohost`](@ref)`(vis, d)` copies them to the host.
 """
 @inline function forward_model(d::AbstractVLBIPosterior, θ)
-    return forward_model_map(datatype(typeof(d)), d, θ)
+    img, vis = forward_model_map(datatype(typeof(d)), d, θ)
+    return img, tablemap(vis, ComradeBase.visdomain(skymodel(d)), datatables(d.data))
 end
+
+# The values `vis` over the visibility domain `d` of a sky model as a map over the table `t`.
+tablemap(vis, d, t::VisTable) = IntensityMap(ComradeBase.hostview(baseimage(vis), DD.dims(d)), domain(t))
+tablemap(vis::NamedTuple, d::NamedTuple, t::NamedTuple) = map(tablemap, vis, d, t)
 
 """
     loglikelihood(d::AbstractVLBIPosterior, θ)
@@ -112,7 +123,7 @@ end
 Computes the log-likelihood of the posterior `d` with parameters `θ`.
 """
 @inline function loglikelihood(d::AbstractVLBIPosterior, θ)
-    img, vis = forward_model(d, θ)
+    img, vis = forward_model_map(datatype(typeof(d)), d, θ)
     return logdensityofvis(d.lklhds, vis) + logdensityofimg(d.lklhdsimg, img)
 end
 

@@ -8,6 +8,7 @@ using DocStringExtensions
 using ChainRulesCore
 using EnzymeCore
 using EnzymeCore: EnzymeRules
+using FieldDimArrays: FieldDimArray, withcomponenttype
 using LogDensityProblems
 using LinearAlgebra
 import ProbabilityTransports as PT

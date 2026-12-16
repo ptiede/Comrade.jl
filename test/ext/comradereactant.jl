@@ -809,6 +809,47 @@ end
             check_matches_cpu(VLBIPosterior(vis; sky = MultiSkyModel((; a = planemodel(vis, 4), b = fixed)), instrument = InstrumentModel(G), admode = nothing), bytime)
         end
 
+        # A placed posterior gives its results over the host tables, as the host posterior does.
+        @testset "results in table order" begin
+            same(a::NamedTuple, b::NamedTuple, rtol) = keys(a) == keys(b) && all(map((x, y) -> same(x, y, rtol), values(a), values(b)))
+            same(a::Tuple, b::Tuple, rtol) = length(a) == length(b) && all(map((x, y) -> same(x, y, rtol), a, b))
+            same(a::Union{VisTable, ClosureTable}, b, rtol) = same(measurement(a), measurement(b), rtol)
+            same(a, b, rtol) = isapprox(a, b; rtol)
+            numbers(a) = a
+            numbers(a::AbstractArray{<:SMatrix}) = reinterpret(reshape, eltype(eltype(a)), collect(a))
+            function same(a::AbstractArray, b::AbstractArray, rtol)
+                x, y = numbers(a), numbers(b)
+                return size(a) == size(b) && isequal(isnan.(x), isnan.(y)) && isapprox(x[.!isnan.(x)], y[.!isnan.(y)]; rtol)
+            end
+            function check_results(post, layout; rtol = 1.0e-10)
+                θ = prior_sample(Random.Xoshiro(5), post)
+                dev = todevice(post, layout)
+                θr = todevice(θ, dev)
+                # The functions of a posterior and its parameters give the same on the devices.
+                agrees(f) = same(tohost(@jit(f(dev, θr)), dev), f(post, θ), rtol)
+                @test agrees((p, x) -> last(Comrade.forward_model(p, x)))
+                @test agrees(residuals)
+                @test agrees(chi2)
+                @test agrees(instrumentmodel)
+                @test agrees((p, x) -> simulate_observation(p, x; add_thermal_noise = false))
+                return agrees
+            end
+            psky(θ, _, _) = PolarizedModel(modify(Gaussian(), Stretch(θ.σ)), 0.1 * modify(Gaussian(), Stretch(θ.σ)), 0.05 * modify(Gaussian(), Stretch(θ.σ)), 0.02 * modify(Gaussian(), Stretch(θ.σ)))
+            polarized = SkyModel(psky, (; σ = VLBIUniform(μas2rad(10.0), μas2rad(30.0))), static.grid)
+            G2 = Jones((x, c) -> gains(exp(complex(x.lgR, x.gpR)), exp(x.lgL)); lgR = ArrayPrior(g0), gpR = ArrayPrior(g0), lgL = ArrayPrior(g0))
+            selfcal = InstrumentModel(Jones((x, c) -> complex(exp(x.lg)); lg = ArrayPrior(g0)); selfcal = true)
+            both = (; A = vis, B = later(vis, 1))
+            for layout in (Reactant.Sharding.NoSharding(), bytime)
+                check_results(VLBIPosterior(vis; sky = static, instrument = InstrumentModel(G), admode = nothing), layout)
+                check_results(VLBIPosterior(cphase, lcamp; sky = static, admode = nothing), layout)
+                check_results(VLBIPosterior(dcoh; sky = polarized, instrument = InstrumentModel(G2), admode = nothing), layout)
+                agrees = check_results(VLBIPosterior(vis; sky = static, instrument = selfcal, admode = nothing), layout)
+                @test agrees(selfcal_phase)
+            end
+            check_results(VLBIPosterior(both; sky = (; A = static, B = static), instrument = InstrumentModel(G), admode = nothing), bytime)
+            check_results(VLBIPosterior(vis; sky = MultiSkyModel((; a = planemodel(vis, 4), b = static)), instrument = InstrumentModel(G), admode = nothing), bytime; rtol = nufft_rtol)
+        end
+
         # Host and device NUFFTs differ by ~1e-8 relative in the model visibilities, which closures
         # and very large χ² carry into the log density.
         @testset "closures" begin
@@ -818,7 +859,7 @@ end
             post = VLBIPosterior(cphase, lcamp; sky = planemodel(vis, 4; width = 8.0), admode = nothing)
             dev = todevice(post, Reactant.Sharding.NoSharding())
             θ = Comrade.transform(asflat(post), prior_sample(Random.Xoshiro(41), asflat(post)))
-            _, mv = @jit Comrade.forward_model(dev, todevice(θ, dev))
+            _, mv = @jit Comrade.forward_model_map(Comrade.VisData(), dev, todevice(θ, dev))
             for (l, ldev) in zip(post.lklhds, dev.lklhds)
                 @test convert(Float64, @jit(logdensityof(ldev, mv))) ≈ logdensityof(l, dropdims(Array(baseimage(mv)); dims = (3, 4))) rtol = 1.0e-12
             end
@@ -828,7 +869,7 @@ end
             @test "all-to-all" in collectives(x -> Reactant.Ops.sharding_constraint(2 .* x, Reactant.Sharding.DimsSharding(mesh, (2,), (:d,))), a)
             # Each device forms the closures of its own visibilities; only the sum joins them.
             shard = todevice(post, bytime)
-            _, smv = @jit Comrade.forward_model(shard, todevice(θ, shard))
+            _, smv = @jit Comrade.forward_model_map(Comrade.VisData(), shard, todevice(θ, shard))
             @test stored_partitions(baseimage(smv), 3) == [1:1, 2:2, 3:3, 4:4]
             for ldev in shard.lklhds
                 @test isdisjoint(collectives(logdensityof, ldev, smv), ("all-gather", "collective-permute", "all-to-all"))

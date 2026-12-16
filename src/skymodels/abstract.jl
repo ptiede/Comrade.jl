@@ -102,6 +102,9 @@ function skymodel(m::AbstractSkyModel, x)
     return m.f(x, _imagegrid(m.grid), m.metadata)
 end
 
+# The domain of the visibilities `idealmaps` gives.
+ComradeBase.visdomain(m::AbstractSkyModel) = ComradeBase.visdomain(domain(m))
+
 _imagegrid(g::ComradeBase.AbstractDualDomain) = ComradeBase.imgdomain(g)
 _imagegrid(g) = g
 

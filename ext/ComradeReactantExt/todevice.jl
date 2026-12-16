@@ -28,11 +28,10 @@ splits nothing, in one partition.
 
 The prior stays on the host, as constants of the compiled program.
 
-The model visibilities of a placed posterior are over its partitioned visibility domain,
-`(Rec, Fr, PT, PF)`, and [`tohost`](@ref) with the host domain returns them to the host order;
-`post.data` keeps the host tables. Host utilities such as
-[`residuals`](@ref), [`chi2`](@ref) and [`simulate_observation`](@ref) take the host
-posterior.
+Functions of a posterior, such as [`forward_model`](@ref), [`residuals`](@ref), [`chi2`](@ref),
+[`instrumentmodel`](@ref) and [`selfcal_phase`](@ref), take a placed posterior inside `@jit` and
+give the same results as for `post`, in the order of its tables. [`tohost`](@ref)`(x, post)`
+copies a result to the host.
 
 `post` must be on the host: an array already on a device throws, since placing it again
 would first hold it whole on one device.
@@ -87,8 +86,9 @@ ComradeBase.todevice(::AbstractArray, ::VLBIPosterior) = throw(
 """
     tohost(x, post::AbstractVLBIPosterior)
 
-Return the parameters `x`, placed by `todevice(x, post)`, or a gradient of `post`'s log
-density, as host arrays in host layout.
+Return `x` as host arrays in host layout: parameters placed by `todevice(x, post)`, a gradient
+of `post`'s log density, or a result of a function of `post`, such as the visibilities of
+[`forward_model`](@ref) or the tables of [`residuals`](@ref).
 """
 ComradeBase.tohost(x, ::Comrade.AbstractVLBIPosterior) = Adapt.adapt(_Host(), x)
 
@@ -98,6 +98,7 @@ _placeparams(x, p) = _replicate(x, p)
 struct _Host end
 Adapt.adapt_storage(::_Host, x::Reactant.AbstractConcreteArray) = Array(x)
 Adapt.adapt_storage(::_Host, x::Reactant.AbstractConcreteNumber) = Reactant.to_number(x)
+Adapt.adapt_structure(to::_Host, t::ObsTable) = Accessors.setproperties(t, (; measurement = Adapt.adapt(to, measurement(t))))
 
 # Whether `x` holds an array or number on a device.
 _ondevice(x) = _ondevice(x, IdDict{Any, Nothing}())

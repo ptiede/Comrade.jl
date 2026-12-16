@@ -389,8 +389,17 @@ _residuals(data::NamedTuple, vis::NamedTuple) = map(_residuals, data, vis)
 _residuals(data::Tuple, vis) = map(d -> _residual(d, baseimage(vis)), data)
 
 function _residual(t::VisTable, vis)
-    return setproperties(t, (; measurement = measurement(t) .- measurement(_withmodel(t, vis))))
+    r = _difference(baseimage(measurement(t)), baseimage(measurement(_withmodel(t, vis))))
+    return setproperties(t, (; measurement = IntensityMap(r, domain(t))))
 end
+
+# `a .- b`, in the storage of coherency matrices because only one of `a` and `b` may be traced.
+_difference(a, b) = a .- b
+function _difference(a::FieldDimArray{T}, b::FieldDimArray) where {T}
+    d = parent(a) .- parent(b)
+    return FieldDimArray{withcomponenttype(T, eltype(d))}(d)
+end
+
 function _residual(ct::ClosureTable, vis)
     r = measurement(ct) .- measurement(_withmodel(ct, vis))
     r = ct.product isa ClosurePhases ? atan.(sin.(r), cos.(r)) : r

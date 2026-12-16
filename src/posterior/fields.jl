@@ -14,6 +14,7 @@ end
 skymodel(m::FieldSkies, x) = map(skymodel, m.fields, x)
 skymodel(m::FieldSkies) = map(skymodel, m.fields)
 domain(m::FieldSkies) = map(domain, m.fields)
+ComradeBase.visdomain(m::FieldSkies) = map(ComradeBase.visdomain, m.fields)
 
 # The observed sky model of one source on several tables, keyed by table name; every table
 # reads the same sky parameters.
@@ -32,6 +33,7 @@ end
 skymodel(m::TableSkies, x) = skymodel(first(m.tables), x)
 skymodel(m::TableSkies) = skymodel(first(m.tables))
 domain(m::TableSkies) = map(domain, m.tables)
+ComradeBase.visdomain(m::TableSkies) = map(ComradeBase.visdomain, m.tables)
 
 @inline logdensityofvis(lklhds::NamedTuple, vis::NamedTuple) = sum(values(map(logdensityofvis, lklhds, vis)))
 @inline logdensityofimg(::Tuple{}, img::NamedTuple) = sum(values(map(i -> logdensityofimg((), i), img)))

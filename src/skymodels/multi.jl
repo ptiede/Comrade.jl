@@ -68,6 +68,8 @@ function domain(m::MultiSkyModel)
     end
 end
 
+ComradeBase.visdomain(m::MultiSkyModel) = ComradeBase.visdomain(first(m.skymodels))
+
 function skymodel(m::MultiSkyModel{N}, x) where {N}
     sm = m.skymodels
     skyms = map(N) do n
