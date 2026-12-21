@@ -14,7 +14,7 @@ Composable Modeling of Radio Emission
 
 # Julia support
 
-We support versions 1.10 and 1.11. The newer releases are not currently explicitly supported due to Enzyme Julia compatibility issues that are being actively addressed.
+We support versions 1.10 and beyond. Support for 1.13 is mostly fine. If you have an issue with 1.13, please open an issue. Currently, we recommend using either Julia 1.10 or 1.13. 
 
 # Installation
 To install Comrade.jl you must use Julia's package manager. For example, you can launch your Julia session with then type `]` to move into Pkg mode. Once in pkg mode, type
