@@ -36,7 +36,7 @@ end
     uvd = VLBIFiles.load(VLBIFiles.UVData, path)
     obs = Pyehtim.load_uvfits_and_array(path)
 
-    v_jl = extract_table(uvd, Visibilities(; time_average = VLBI.GapBasedScans()))
+    v_jl = extract_table(uvd, Visibilities(; time_average = VLBIData.GapBasedScans()))
     Pyehtim.scan_average(obs)
     v_py = Comrade.extract_vis(Pyehtim.scan_average(obs))
 
@@ -85,7 +85,7 @@ end
 @testset "VLBIFiles extract_amp" begin
     path = joinpath(@__DIR__, "..", "test_data.uvfits")
     uvd = VLBIFiles.load(VLBIFiles.UVData, path)
-    a = extract_table(uvd, VisibilityAmplitudes(; time_average = VLBI.GapBasedScans()))
+    a = extract_table(uvd, VisibilityAmplitudes(; time_average = VLBIData.GapBasedScans()))
     @test length(a) > 0
     @test all(isfinite, a[:measurement])
     @test all(a[:measurement] .≥ 0)
@@ -96,7 +96,7 @@ end
 @testset "VLBIFiles extract_coherency" begin
     path = joinpath(@__DIR__, "..", "test_data.uvfits")
     uvd = VLBIFiles.load(VLBIFiles.UVData, path)
-    c = extract_table(uvd, Coherencies(; time_average = VLBI.GapBasedScans()))
+    c = extract_table(uvd, Coherencies(; time_average = VLBIData.GapBasedScans()))
     @test length(c) > 0
     @test eltype(c[:measurement]) <: AbstractMatrix{<:Complex}
     @test all(d -> d.polbasis == (CirBasis(), CirBasis()), c[:baseline])
@@ -112,7 +112,7 @@ end
 @testset "coherency missing hands stay flagged" begin
     path = joinpath(@__DIR__, "..", "test_data.uvfits")
     uvd = VLBIFiles.load(VLBIFiles.UVData, path)
-    c = extract_table(uvd, Coherencies(; time_average = VLBI.GapBasedScans()))
+    c = extract_table(uvd, Coherencies(; time_average = VLBIData.GapBasedScans()))
     Tm = eltype(Comrade.measurement(c))
     Tn = eltype(Comrade.noise(c))
 
@@ -145,8 +145,8 @@ end
 @testset "VLBIFiles extract_cphase + extract_lcamp" begin
     path = joinpath(@__DIR__, "..", "test_data.uvfits")
     uvd = VLBIFiles.load(VLBIFiles.UVData, path)
-    cp = extract_table(uvd, ClosurePhases(; time_average = VLBI.GapBasedScans()))
-    lc = extract_table(uvd, LogClosureAmplitudes(; time_average = VLBI.GapBasedScans()))
+    cp = extract_table(uvd, ClosurePhases(; time_average = VLBIData.GapBasedScans()))
+    lc = extract_table(uvd, LogClosureAmplitudes(; time_average = VLBIData.GapBasedScans()))
     @test length(cp) > 0
     @test length(lc) > 0
     @test all(isfinite, cp[:measurement])
@@ -173,7 +173,7 @@ end
         @test loaded[:AA].fr_offset ≈ deg2rad(-30.0)
 
         # apply via reset_mounts!
-        v = extract_table(uvd, Visibilities(; time_average = VLBI.GapBasedScans()))
+        v = extract_table(uvd, Visibilities(; time_average = VLBIData.GapBasedScans()))
         reset_mounts!(v, loaded)
         i = findfirst(==(:AA), arrayconfig(v).tarr.sites)
         @test arrayconfig(v).tarr.SEFD1[i] == 9999.0
@@ -187,8 +187,8 @@ end
 @testset "extract_table dispatch on UVData" begin
     path = joinpath(@__DIR__, "..", "test_data.uvfits")
     uvd = VLBIFiles.load(VLBIFiles.UVData, path)
-    v1 = extract_table(uvd, Visibilities(; time_average = VLBI.GapBasedScans()))
-    v2 = extract_table(uvd, Visibilities(; time_average = VLBI.GapBasedScans()))
+    v1 = extract_table(uvd, Visibilities(; time_average = VLBIData.GapBasedScans()))
+    v2 = extract_table(uvd, Visibilities(; time_average = VLBIData.GapBasedScans()))
     @test length(v1) == length(v2)
     @test v1[:measurement] ≈ v2[:measurement]
 end
@@ -197,13 +197,13 @@ end
 @testset "time_average / frequency_average kwargs" begin
     path = joinpath(@__DIR__, "..", "test_data.uvfits")
     uvd = VLBIFiles.load(VLBIFiles.UVData, path)
-    v_avg = extract_table(uvd, Visibilities(; time_average = VLBI.GapBasedScans()))
+    v_avg = extract_table(uvd, Visibilities(; time_average = VLBIData.GapBasedScans()))
     @test length(v_avg) > 0
 
-    a_avg = extract_table(uvd, VisibilityAmplitudes(; time_average = VLBI.GapBasedScans()))
+    a_avg = extract_table(uvd, VisibilityAmplitudes(; time_average = VLBIData.GapBasedScans()))
     @test length(a_avg) == length(v_avg)
 
-    cp_avg = extract_table(uvd, ClosurePhases(; time_average = VLBI.GapBasedScans()))
+    cp_avg = extract_table(uvd, ClosurePhases(; time_average = VLBIData.GapBasedScans()))
     @test length(cp_avg) > 0
 end
 
@@ -213,7 +213,7 @@ end
     uvd = VLBIFiles.load(VLBIFiles.UVData, path)
     # A gap shorter than the record spacing makes every record time its own scan.
     for min_gap in (1.0VLBIFiles.Unitful.u"minute", 1.0VLBIFiles.Unitful.u"s")
-        v = extract_table(uvd, Visibilities(; time_average = VLBI.GapBasedScans(; min_gap)))
+        v = extract_table(uvd, Visibilities(; time_average = VLBIData.GapBasedScans(; min_gap)))
         sc = arrayconfig(v).scans
         ts = unique(arrayconfig(v)[:Ti])
         @test length(sc) == length(ts)

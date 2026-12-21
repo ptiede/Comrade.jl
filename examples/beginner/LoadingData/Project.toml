@@ -5,4 +5,4 @@ DisplayAs = "0b91fe84-8a4c-11e9-3e1d-67c38462b6d6"
 VLBIFiles = "c1ebf4c8-f9d4-409a-8daf-7009448f4e6e"
 
 [compat]
-VLBIFiles = "0.4"
+VLBIFiles = "0.5"

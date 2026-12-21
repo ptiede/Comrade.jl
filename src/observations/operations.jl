@@ -14,7 +14,7 @@ The dict is most easily produced by [`load_array_txt`](@ref). This is the recomm
 way to apply an ehtim-style antenna text file to a freshly extracted observation:
 
 ```julia
-dvis = extract_table(uvd, Coherencies(; time_average = VLBI.GapBasedScans()))
+dvis = extract_table(uvd, Coherencies(; time_average = VLBIData.GapBasedScans()))
 reset_mounts!(dvis, load_array_txt("array.txt"))
 ```
 """

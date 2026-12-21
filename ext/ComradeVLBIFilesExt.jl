@@ -3,7 +3,7 @@ module ComradeVLBIFilesExt
 using Comrade
 using Accessors
 using VLBIFiles
-using VLBIFiles: VLBIData, VLBI
+using VLBIFiles: VLBIData
 using Comrade: PolarizedTypes
 using Comrade.PolarizedTypes: CirBasis, LinBasis
 using AstroLib
@@ -228,9 +228,9 @@ end
 
 # Load the uvtable, optionally apply averaging, then filter to the requested
 # polarization. The averaging strategies come straight from VLBIData:
-#   frequency_average=true (or anything truthy) -> VLBI.average_data(VLBI.ByFrequency(), ...)
-#   time_average=VLBI.GapBasedScans()           -> VLBI.average_data(time_average, ...)
-#   time_average=VLBI.FixedTimeIntervals(...)
+#   frequency_average=true (or anything truthy) -> VLBIData.average_data(VLBIData.ByFrequency(), ...)
+#   time_average=VLBIData.GapBasedScans()       -> VLBIData.average_data(time_average, ...)
+#   time_average=VLBIData.FixedTimeIntervals(...)
 # The scan table is built with `time_average` when it is a `GapBasedScans`, so each averaged
 # scan is its own scan in the table; otherwise with the default `GapBasedScans()`.
 function _prep_uvtable(
@@ -241,10 +241,10 @@ function _prep_uvtable(
     scan_table = VLBIData.scan_intervals(scan_strategy, uvtbl)
     rows = uvtbl
     if frequency_average !== nothing && frequency_average !== false
-        rows = VLBI.average_data(VLBI.ByFrequency(), rows)
+        rows = VLBIData.average_data(VLBIData.ByFrequency(), rows)
     end
     if time_average !== nothing && time_average !== false
-        rows = VLBI.average_data(time_average, rows)
+        rows = VLBIData.average_data(time_average, rows)
     end
 
     return rows, scan_table

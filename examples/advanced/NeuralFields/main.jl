@@ -51,7 +51,7 @@ uvd = VLBIFiles.load(
 # or complex visibilities can also be used with instrumental models following the other tutorials.
 dvis = extract_table(
     uvd,
-    Visibilities(; time_average = VLBI.GapBasedScans()),
+    Visibilities(; time_average = VLBIData.GapBasedScans()),
 )
 add_fractional_noise!(dvis, 0.005)
 

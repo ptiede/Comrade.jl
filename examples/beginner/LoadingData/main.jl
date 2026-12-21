@@ -23,7 +23,7 @@ using CairoMakie
 
 # We also load `VLBIFiles` to read the uvfits file. `VLBIFiles` re-exports
 # `VLBIData`, so all of the data-table types (`uvtable`, `Antenna`, …) and the
-# `VLBI` averaging namespace come along for free.
+# averaging strategies like `VLBIData.GapBasedScans` come along for free.
 using VLBIFiles
 
 # We will use the 2017 public M87 data which can be downloaded from
@@ -36,7 +36,7 @@ uvd = VLBIFiles.load(
 # We average the data over telescope scans by passing a `time_average` strategy on the data
 # product. Note that the EHT data has been pre-calibrated so this averaging doesn't induce
 # large coherence losses.
-scan_avg = VLBI.GapBasedScans()
+scan_avg = VLBIData.GapBasedScans()
 vis = extract_table(uvd, Visibilities(; time_average = scan_avg))                         # complex visibilities
 amp = extract_table(uvd, VisibilityAmplitudes(; time_average = scan_avg))                 # visibility amplitudes
 cphase = extract_table(uvd, ClosurePhases(; time_average = scan_avg))                        # minimal closure phases

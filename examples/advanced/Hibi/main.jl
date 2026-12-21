@@ -61,7 +61,7 @@ uvd = VLBIFiles.load(
 # into account. We scan-average the data (gain phases are coherent within a scan), then
 # remove baselines shorter than 0.1Gλ and add 1% systematic uncertainty to handle
 # residual calibration errors such as leakage.
-dvis = extract_table(uvd, Visibilities(; time_average = VLBI.GapBasedScans()))
+dvis = extract_table(uvd, Visibilities(; time_average = VLBIData.GapBasedScans()))
 dvis = flag(x -> uvdist(x) < 0.1e9, dvis)
 add_fractional_noise!(dvis, 0.01)
 
