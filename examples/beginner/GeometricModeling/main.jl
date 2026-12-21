@@ -26,7 +26,7 @@ using Comrade
 
 
 # We load uvfits with the pure-Julia VLBIFiles loader. VLBIFiles re-exports
-# VLBIData, so the `VLBI` averaging namespace is in scope too.
+# VLBIData, so averaging strategies like `VLBIData.GapBasedScans` are in scope too.
 using VLBIFiles
 # For reproducibility we use a stable random number genreator
 using StableRNGs
@@ -46,8 +46,8 @@ uvd = VLBIFiles.load(
 # scan averaging scheme.
 dlcamp, dcphase = extract_table(
     uvd,
-    LogClosureAmplitudes(; time_average = VLBI.GapBasedScans()),
-    ClosurePhases(; time_average = VLBI.GapBasedScans()),
+    LogClosureAmplitudes(; time_average = VLBIData.GapBasedScans()),
+    ClosurePhases(; time_average = VLBIData.GapBasedScans()),
 )
 # We also remove the trivial 0-baseline triangles (we don't care about large-scale flux) and inflate
 # the noise by 2% in quadrature to account for residual systematics.

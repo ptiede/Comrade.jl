@@ -35,7 +35,7 @@ close(pkg_io) #hide
 using Comrade
 
 # VLBIFiles is a pure-Julia uvfits reader; it re-exports VLBIData, so the
-# `VLBI` averaging namespace is in scope too.
+# averaging strategies like `VLBIData.GapBasedScans` are in scope too.
 using VLBIFiles
 
 # For reproducibility we use a stable random number genreator
@@ -55,8 +55,8 @@ uvd = VLBIFiles.load(
 # uncertainties by 2% to deal with calibration issues such as leakage.
 dlcamp, dcphase = extract_table(
     uvd,
-    LogClosureAmplitudes(; time_average = VLBI.GapBasedScans()),
-    ClosurePhases(; time_average = VLBI.GapBasedScans()),
+    LogClosureAmplitudes(; time_average = VLBIData.GapBasedScans()),
+    ClosurePhases(; time_average = VLBIData.GapBasedScans()),
 )
 add_fractional_noise!(dlcamp, 0.02)
 add_fractional_noise!(dcphase, 0.02)

@@ -119,7 +119,7 @@ uvd = VLBIFiles.load(VLBIFiles.UVData, fname)
 # feed rotation parameters. We pass it via the `arrayfile` keyword on the data product.
 dvis = extract_table(
     uvd, Coherencies(;
-        time_average = VLBI.GapBasedScans(),
+        time_average = VLBIData.GapBasedScans(),
     )
 )
 

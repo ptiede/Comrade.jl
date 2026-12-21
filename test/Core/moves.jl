@@ -129,7 +129,7 @@ end
 # real-line phase chain `gp` with a reference site: V = f1 · gᵢ conj(gⱼ) · Gaussian.
 _moves_gm_data() = extract_table(
     VLBIFiles.load(VLBIFiles.UVData, joinpath(@__DIR__, "..", "test_data.uvfits")),
-    Visibilities(; time_average = VLBI.GapBasedScans())
+    Visibilities(; time_average = VLBIData.GapBasedScans())
 )
 function _moves_gm_sky()
     tm(θ, meta) = θ.f1 * stretched(Gaussian(), θ.σ1, θ.σ1)

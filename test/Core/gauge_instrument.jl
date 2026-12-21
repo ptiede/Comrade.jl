@@ -5,7 +5,7 @@ using VLBIImagePriors
 function _gauge_test_data()
     path = joinpath(@__DIR__, "..", "test_data.uvfits")
     uvd = VLBIFiles.load(VLBIFiles.UVData, path)
-    return extract_table(uvd, Visibilities(; time_average = VLBI.GapBasedScans()))
+    return extract_table(uvd, Visibilities(; time_average = VLBIData.GapBasedScans()))
 end
 
 function _gauge_test_sky()
